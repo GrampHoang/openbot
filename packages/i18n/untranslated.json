@@ -2498,6 +2498,8 @@
   "error.vault.contactEmpty": ["de", "es", "fr", "it", "ja", "ko", "pl", "pt", "ru", "tr"],
   "error.vault.contactMissing": ["de", "es", "fr", "it", "ja", "ko", "pl", "pt", "ru", "tr"],
   "error.vault.csvInvalid": ["de", "es", "fr", "it", "ja", "ko", "pl", "pt", "ru", "tr"],
+  "error.vault.csvPartlyImported": ["de", "es", "fr", "it", "ja", "ko", "pl", "pt", "ru", "tr"],
+  "error.vault.csvRowTooLarge": ["de", "es", "fr", "it", "ja", "ko", "pl", "pt", "ru", "tr"],
   "error.vault.csvTooLarge": ["de", "es", "fr", "it", "ja", "ko", "pl", "pt", "ru", "tr"],
   "error.vault.expiryInvalid": ["de", "es", "fr", "it", "ja", "ko", "pl", "pt", "ru", "tr"],
   "error.vault.itemMissing": ["de", "es", "fr", "it", "ja", "ko", "pl", "pt", "ru", "tr"],
