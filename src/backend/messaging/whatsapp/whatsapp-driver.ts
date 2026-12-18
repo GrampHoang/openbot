@@ -37,6 +37,7 @@ import {
   WhatsAppAnswerPartlySent,
   WhatsAppFailureSend,
   WhatsAppNoDeviceList,
+  WhatsAppPostNotSent,
   WhatsAppPostUnconfirmed,
   WhatsAppRefusedError,
   WhatsAppSentIds,
@@ -579,6 +580,11 @@ class WhatsAppAdapter implements MessagingAdapter {
         const contact = user !== null && user !== identity?.number && chatJid.endsWith("@s.whatsapp.net");
         return contact ? this.#checkAccount(user) : Effect.void;
       }),
+      Effect.mapError((failure) =>
+        failure.cause instanceof Error
+          ? new MessagingAdapterError({ cause: new WhatsAppPostNotSent(failure.cause.message) })
+          : failure,
+      ),
     );
   }
 

@@ -109,6 +109,7 @@ import {
   WhatsAppFailureSend,
   WhatsAppNoDeviceList,
   WhatsAppPostNeedsConfirmation,
+  WhatsAppPostNotSent,
   WhatsAppPostUnconfirmed,
   WhatsAppRefusedError,
 } from "./messaging-types";
@@ -2172,7 +2173,7 @@ export class MessagingService {
       if (Result.isFailure(result))
         return {
           error: `${refusal(result.failure)} A file can be in the place already. Do not post it again only because of this error.`,
-          failure: "unknown" as const,
+          failure: postFailure(result.failure),
         };
       const uploaded = result.success;
       logUploadSkips(uploaded.skipReasons);
@@ -2201,7 +2202,7 @@ export class MessagingService {
       if (Result.isFailure(captioned)) {
         const unconfirmed = captioned.failure.cause;
         if (!(unconfirmed instanceof WhatsAppPostUnconfirmed))
-          return { error: refusal(captioned.failure), failure: "unknown" as const };
+          return { error: refusal(captioned.failure), failure: postFailure(captioned.failure) };
         live.adapter.rememberPost?.(target, unconfirmed.messageId, `${text}\nFiles: ${single.name}`);
         return {
           error: refusal(captioned.failure),
@@ -2253,14 +2254,16 @@ export class MessagingService {
       })),
       Effect.catch((failure) => {
         const error = `${refusal(failure)} A long text goes in more than one post, so a part of it can be posted already. Do not post it again only because of this error.`;
-        if (!(failure.cause instanceof WhatsAppPostUnconfirmed))
-          return Effect.succeed(
+        this.#warn(failure.cause, "A messaging post was not sent.");
+        if (!(failure.cause instanceof WhatsAppPostUnconfirmed)) {
+          const kind =
             failure.cause instanceof WhatsAppNoDeviceList
-              ? { error: refusal(failure), failure: "not-running" as const }
+              ? "not-running"
               : telegramKnownRefusal(failure)
-                ? { error: refusal(failure), failure: "refused" as const }
-                : { error, failure: "unknown" as const },
-          );
+                ? "refused"
+                : postFailure(failure);
+          return Effect.succeed({ error: kind === "unknown" ? error : refusal(failure), failure: kind });
+        }
         return uploadFiles.pipe(
           Effect.map((upload) => ({
             error: `${error}${unconfirmedPostFilesNote(files, upload.skipped)}`,
@@ -3064,7 +3067,12 @@ export class MessagingService {
   }
 
   #warn(error: unknown, message = "A messaging action failed."): void {
-    const code = isDynamicRecord(error) && isString(error.code) ? error.code : undefined;
+    const code =
+      isDynamicRecord(error) && isString(error.code)
+        ? error.code
+        : error instanceof Error && WHATSAPP_LOCAL_REFUSALS.has(error.message)
+          ? error.message
+          : undefined;
     logger.warn(message, {
       error: error instanceof Error ? error.name : "unknown",
       ...(code ? { code } : {}),
@@ -3354,6 +3362,12 @@ function discordHiddenPlace(permissions: string): string {
 
 function discordForbidden(permissions: string): string {
   return `Discord refused OpenBot in this place. First check the place id with openbot.messaging_list_places: Discord also refuses an id that is not a channel of this server. When the id is correct, OpenBot does not have a permission that it needs in this place. ${discordAccessSteps(permissions)}`;
+}
+
+function postFailure(failure: MessagingAdapterError): "not-running" | "refused" | "unknown" {
+  const cause = failure.cause;
+  if (!(cause instanceof WhatsAppPostNotSent)) return "unknown";
+  return cause.code === "not_linked" ? "not-running" : "refused";
 }
 
 function refusal(failure: MessagingAdapterError, discordPermissions = DISCORD_POST_PERMISSIONS): string {
