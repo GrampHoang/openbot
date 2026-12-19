@@ -2200,6 +2200,7 @@ export const messages = {
   "mobile.server.update.reason.fileTransfer": "transfer file",
   "mobile.server.update.reason.browserControl": "kendali browser oleh agen",
   "mobile.server.update.reason.updateOperation": "langkah pembaruan lain",
+  "mobile.server.update.reason.temporarySpace": "ruang kosong untuk file sementara di server",
   "mobile.server.update.reason.initialization": "proses memulai OpenBot",
   "mobile.server.update.reason.other": "pekerjaan lain",
   "mobile.server.update.actionFailed": "Tindakan server gagal.",
