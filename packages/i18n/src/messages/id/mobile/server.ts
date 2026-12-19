@@ -2159,6 +2159,7 @@ export const messages = {
   "mobile.server.update.cancel": "Batalkan pembaruan",
   "mobile.server.update.scheduledTitle": "{name} dimulai ulang saat agennya tidak aktif",
   "mobile.server.update.scheduledNowTitle": "{name} dimulai ulang setelah pembaruan diunduh",
+  "mobile.server.update.waitingTitle": "Pembaruan untuk {name}",
   "mobile.server.update.requestedBy": "{member} meminta pembaruan ini.",
   "mobile.server.update.automatic": "{name} memasang pembaruan secara otomatis.",
   "mobile.server.update.autoDownloadTitle": "Unduh pembaruan secara otomatis",
