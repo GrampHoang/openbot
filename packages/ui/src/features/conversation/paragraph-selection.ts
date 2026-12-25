@@ -49,7 +49,9 @@ export function messageParagraphRange(target: Element, caret: CaretPosition): Ra
   const point = block.ownerDocument.createRange();
   point.setStart(offsetNode, offset);
   point.collapse(true);
-  for (const boundary of block.querySelectorAll("br, :scope > :is(ul, ol, p, pre, blockquote, div, section, table)")) {
+  for (const boundary of block.querySelectorAll(
+    "br, :scope > :is(.message-markdown-heading, hr, ul, ol, p, pre, blockquote, div, section, table)",
+  )) {
     if (boundary.contains(offsetNode) || !range.intersectsNode(boundary)) continue;
     if (point.comparePoint(boundary, 0) < 0) {
       range.setStartAfter(boundary);
