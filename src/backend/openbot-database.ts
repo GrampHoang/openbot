@@ -67,6 +67,7 @@ import {
   type RetentionPruneResult,
 } from "./database/retention-pruner";
 import { withTransaction } from "./database/sqlite-transaction";
+import { storedMessageId, withStoredIds } from "./database/stored-message-ids";
 import { ThreadEventCompaction, type ThreadEventCompactionBatch } from "./database/thread-event-compaction";
 import {
   agentThreadFileHistory,
@@ -541,16 +542,20 @@ export class OpenBotDatabase {
     return pinnedThreadMessageCount(this.connection, threadId);
   }
 
+  storedMessageId(threadId: string, messageId: string): string {
+    return storedMessageId(this.connection, threadId, messageId);
+  }
+
   threadMessagePinner(threadId: string, messageId: string): MessagePinner | null {
-    return threadMessagePinner(this.connection, threadId, messageId);
+    return threadMessagePinner(this.connection, threadId, this.storedMessageId(threadId, messageId));
   }
 
   pinThreadMessage(threadId: string, messageId: string, pinnedAt: string, pinnedBy: MessagePinner): void {
-    pinThreadMessage(this.connection, threadId, messageId, pinnedAt, pinnedBy);
+    pinThreadMessage(this.connection, threadId, this.storedMessageId(threadId, messageId), pinnedAt, pinnedBy);
   }
 
   unpinThreadMessage(threadId: string, messageId: string): void {
-    unpinThreadMessage(this.connection, threadId, messageId);
+    unpinThreadMessage(this.connection, threadId, this.storedMessageId(threadId, messageId));
   }
 
   threadMessagesContaining(
@@ -570,7 +575,8 @@ export class OpenBotDatabase {
     detail?: unknown;
     commandId?: string;
   }): number {
-    return this.#conversationWrites.upsertProviderHistoryMessage(input);
+    const [message = input.message] = withStoredIds(this.connection, input.threadId, [input.message]);
+    return this.#conversationWrites.upsertProviderHistoryMessage({ ...input, message });
   }
 
   importProviderHistoryMessages(input: {

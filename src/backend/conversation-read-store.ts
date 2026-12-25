@@ -15,8 +15,10 @@ import {
   ORDERED_THREAD_MESSAGES,
 } from "./database/conversation-queries";
 import { supersedeAggregateEvents } from "./database/database-core";
+import { decodeConversationMessageJson } from "./database/database-rows";
 import { cachedStatement } from "./database/statement-cache";
 import type { OpenBotDatabase } from "./openbot-database";
+import { shortMessageId } from "./short-message-id";
 
 export type { ConversationMarkerExclusions } from "./database/conversation-queries";
 
@@ -99,9 +101,11 @@ export class ConversationReadStore {
 
   readState(memberId: string, snapshot: ConversationSnapshot): ConversationReadState {
     if (!snapshot.threadId) return emptyReadState();
-    const stored = this.#storedCursor(snapshot.threadId, memberId);
+    const cursor = this.#storedCursor(snapshot.threadId, memberId);
+    const stored = cursor && shortMessageId(cursor);
     if (stored === undefined) {
-      const baseline = this.#migrationCursor(snapshot.threadId);
+      const migrated = this.#migrationCursor(snapshot.threadId);
+      const baseline = migrated && shortMessageId(migrated);
       const initialCursor =
         baseline && !snapshot.messages.some((message) => message.id === baseline)
           ? (snapshot.messages.at(-1)?.id ?? null)
@@ -137,10 +141,11 @@ export class ConversationReadStore {
   markReadForThread(
     memberId: string,
     threadId: string | null,
-    throughMessageId: string | null,
+    shownMessageId: string | null,
     options: ConversationMarkerExclusions = {},
   ): ConversationReadState {
     if (!threadId) return emptyReadState();
+    const throughMessageId = shownMessageId && this.database.storedMessageId(threadId, shownMessageId);
     const requestedKey = throughMessageId ? this.#messageOrderKey(threadId, throughMessageId) : undefined;
     if (throughMessageId && !requestedKey) return this.readStateForThread(memberId, threadId, options);
     const stored = this.#storedCursor(threadId, memberId);
@@ -148,6 +153,7 @@ export class ConversationReadStore {
     if (stored && (!throughMessageId || this.#isAfter(threadId, stored, requestedKey))) {
       nextThroughMessageId = stored;
     }
+    nextThroughMessageId = this.#throughUnreadable(threadId, nextThroughMessageId);
     this.#saveCursor(threadId, memberId, nextThroughMessageId, "marked");
     return this.#withSupportedCursor(threadId, this.#stateFromDatabase(threadId, nextThroughMessageId), options);
   }
@@ -161,10 +167,11 @@ export class ConversationReadStore {
   markUnreadForThread(
     memberId: string,
     threadId: string | null,
-    fromMessageId: string | null = null,
+    shownMessageId: string | null = null,
     options: ConversationMarkerExclusions = {},
   ): ConversationReadState {
     if (!threadId) return emptyReadState();
+    const fromMessageId = shownMessageId && this.database.storedMessageId(threadId, shownMessageId);
     const fromKey = fromMessageId ? this.#messageOrderKey(threadId, fromMessageId) : undefined;
     if (fromMessageId && !fromKey) throw new Error(sourceText("error.backend.readBoundaryUnavailable"));
     const throughMessageId = fromKey ? this.#messageBefore(threadId, fromKey) : null;
@@ -259,9 +266,12 @@ export class ConversationReadStore {
     state: ConversationReadState,
     options: ConversationMarkerExclusions,
   ): ConversationReadState {
+    const through = this.#supportedCursor(threadId, state.throughMessageId, options);
+    const firstUnread = state.firstUnreadMessageId;
     return {
       ...state,
-      throughMessageId: this.#supportedCursor(threadId, state.throughMessageId, options),
+      firstUnreadMessageId: firstUnread && shortMessageId(firstUnread),
+      throughMessageId: through && shortMessageId(through),
     };
   }
 
@@ -307,6 +317,18 @@ export class ConversationReadStore {
     const value = row.through_message_id;
     if (value === null || isString(value)) return value;
     throw new Error("The stored conversation read cursor is malformed.");
+  }
+
+  #throughUnreadable(threadId: string, throughMessageId: string | null): string | null {
+    const next = this.#stateFromDatabase(threadId, throughMessageId).firstUnreadMessageId;
+    if (!next) return throughMessageId;
+    const row = cachedStatement(
+      this.database.connection,
+      "SELECT message_json FROM projection_thread_messages WHERE thread_id = ? AND message_id = ?",
+    ).get(threadId, next);
+    const unreadable =
+      isDynamicRecord(row) && isString(row.message_json) && !decodeConversationMessageJson(row.message_json).length;
+    return unreadable ? this.#throughUnreadable(threadId, next) : throughMessageId;
   }
 
   #messageExists(threadId: string, messageId: string): boolean {
@@ -435,7 +457,8 @@ export class ConversationReadStore {
     throughMessageId: string | null,
   ): ConversationReadState {
     if (!snapshot.threadId) return emptyReadState();
-    this.#saveCursor(snapshot.threadId, memberId, throughMessageId, "initialized");
+    const stored = throughMessageId && this.database.storedMessageId(snapshot.threadId, throughMessageId);
+    this.#saveCursor(snapshot.threadId, memberId, stored, "initialized");
     return stateFromSnapshot(snapshot, throughMessageId);
   }
 

@@ -26,8 +26,9 @@ import {
   recordDeletedThreadMessage,
   withoutDeletedMessages,
 } from "./deleted-thread-messages";
-import { currentConversationMessage } from "./legacy-conversation-message";
+import { storedConversationMessage } from "./legacy-conversation-message";
 import { cachedStatement } from "./statement-cache";
+import { storedMessageId, storedMessageIds, withStoredIds } from "./stored-message-ids";
 import {
   keepNewMessagesAfterStored,
   readOrderInputs,
@@ -208,13 +209,15 @@ export class ConversationWriter {
     detail?: unknown;
     commandId?: string;
   }): number {
-    const { snapshot, messageId } = input;
+    const { snapshot } = input;
     const threadId = snapshot.threadId;
+    const messageId = threadId ? storedMessageId(this.#core.connection, threadId, input.messageId) : input.messageId;
     if (threadId && isDeletedThreadMessage(this.#core.connection, threadId, messageId)) {
       return this.#threadRevision(threadId);
     }
     if (!threadId) return snapshot.revision;
-    const message = snapshot.messages.find((candidate) => candidate.id === messageId);
+    const live = snapshot.messages.filter((candidate) => candidate.id === input.messageId);
+    const [message] = withStoredIds(this.#core.connection, threadId, live);
     if (!message) return this.#threadRevision(threadId);
     keepNewMessagesAfterStored(this.#core.connection, threadId, [message]);
     return this.#core.dispatch(
@@ -399,7 +402,8 @@ export class ConversationWriter {
     written: readonly ConversationMessage[],
     known: ReadonlyMap<string, ConversationMessage> = new Map(),
   ): ConversationMessage[] {
-    const messages = withoutDeletedMessages(this.#core.connection, threadId, written);
+    const stored = withStoredIds(this.#core.connection, threadId, written);
+    const messages = withoutDeletedMessages(this.#core.connection, threadId, stored);
     if (messages.length === 0) return [];
     const unknown = messages.filter((message) => !known.has(message.id));
     const fetched = new Map<string, ConversationMessage | null>();
@@ -414,7 +418,7 @@ export class ConversationWriter {
       ))
         fetched.set(
           requiredStringColumn(row, "message_id"),
-          currentConversationMessage(JSON.parse(requiredStringColumn(row, "message_json"))),
+          storedConversationMessage(JSON.parse(requiredStringColumn(row, "message_json"))),
         );
     return messages.filter((message) => {
       const existing = known.get(message.id) ?? fetched.get(message.id);
@@ -438,15 +442,15 @@ export class ConversationWriter {
     deletedMessageIds?: readonly string[];
     scrubEvents?: boolean;
   }): number {
-    const deletedMessageIds = input.deletedMessageIds ?? [];
-    const removedMessageIds = [...new Set([...(input.removedMessageIds ?? []), ...deletedMessageIds])];
+    const stored = (ids: readonly string[] = []) => storedMessageIds(this.#core.connection, input.threadId, ids);
+    const deletedMessageIds = stored(input.deletedMessageIds);
+    const written = withStoredIds(this.#core.connection, input.threadId, input.changedMessages);
+    const removedMessageIds = [...new Set([...stored(input.removedMessageIds), ...deletedMessageIds])];
     const pendingDeletions = new Set(deletedMessageIds);
     const changedMessages = withoutDeletedMessages(
       this.#core.connection,
       input.threadId,
-      pendingDeletions.size
-        ? input.changedMessages.filter((message) => !pendingDeletions.has(message.id))
-        : input.changedMessages,
+      pendingDeletions.size ? written.filter((message) => !pendingDeletions.has(message.id)) : written,
     );
     keepNewMessagesAfterStored(this.#core.connection, input.threadId, changedMessages);
     const result = this.#core.dispatch(
@@ -512,7 +516,7 @@ export class ConversationWriter {
         for (const imported of changedMessages) {
           const existingRow = databaseRow(findOrdinal.get(input.threadId, imported.id));
           const existing = existingRow
-            ? currentConversationMessage(JSON.parse(requiredStringColumn(existingRow, "message_json")))
+            ? storedConversationMessage(JSON.parse(requiredStringColumn(existingRow, "message_json")))
             : null;
           const message = existing ? mergeLiveMessage(existing, imported) : imported;
           let ordinal: number;
@@ -694,7 +698,7 @@ export class ConversationWriter {
         .get(input.threadId, input.message.id),
     );
     if (existingBeforeWrite && input.activeTurnId === undefined) {
-      const existingMessage = currentConversationMessage(
+      const existingMessage = storedConversationMessage(
         JSON.parse(requiredStringColumn(existingBeforeWrite, "message_json")),
       );
       if (
@@ -746,7 +750,7 @@ export class ConversationWriter {
             .get(input.threadId, input.message.id),
         );
         const existing = existingRow
-          ? currentConversationMessage(JSON.parse(requiredStringColumn(existingRow, "message_json")))
+          ? storedConversationMessage(JSON.parse(requiredStringColumn(existingRow, "message_json")))
           : null;
         const message = existing ? mergeImportedMessage(existing, input.message) : input.message;
         const orderBefore = readOrderInputs(db, input.threadId, [message.id]);

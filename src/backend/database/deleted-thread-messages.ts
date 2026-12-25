@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { ConversationMessage } from "@openbot/contracts/ipc";
 import { type DynamicRecord, isDynamicRecord, isString } from "@openbot/contracts/runtime-values";
+import { shortMessageId } from "../short-message-id";
 import { ORDER_KEY_COLUMNS, ORDER_KEY_DESC, ORDERED_THREAD_MESSAGES } from "./conversation-queries";
 import { chunkValues } from "./database-core";
 import { databaseRow, databaseRows, requiredNumberColumn, requiredStringColumn } from "./database-rows";
@@ -11,7 +12,7 @@ export function deletedThreadMessageIds(db: DatabaseSync, threadId: string): Set
   const rows = databaseRows(
     db.prepare("SELECT message_id FROM projection_deleted_thread_messages WHERE thread_id = ?").all(threadId),
   );
-  return new Set(rows.map((row) => requiredStringColumn(row, "message_id")));
+  return new Set(rows.map((row) => shortMessageId(requiredStringColumn(row, "message_id"))));
 }
 
 export function threadMessageIds(db: DatabaseSync, threadId: string): string[] {
