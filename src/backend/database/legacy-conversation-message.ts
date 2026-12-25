@@ -56,7 +56,7 @@ export function readableConversationMessage(value: unknown, rowStatus?: unknown)
 
 export function storedConversationMessage(value: unknown): ConversationMessage | null {
   if (!isDynamicRecord(value) || !isString(value.id)) return null;
-  const message = currentConversationMessage(withShortItemId(value));
+  const message = readableConversationMessage(value);
   return message && { ...message, id: value.id };
 }
 

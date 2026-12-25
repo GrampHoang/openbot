@@ -470,13 +470,13 @@ export class ConversationQueries {
     return databaseRows(
       this.#core.connection
         .prepare(
-          `SELECT message_json FROM projection_thread_messages
+          `SELECT message_json, status FROM projection_thread_messages
            WHERE thread_id = ? AND message_id IN (${placeholders})
            AND EXISTS (SELECT 1 FROM projection_threads AS owner WHERE owner.thread_id = projection_thread_messages.thread_id AND owner.agent_id = ?)
            ORDER BY created_at, ordinal, message_id`,
         )
         .all(threadId, ...storedMessageIds(this.#core.connection, threadId, messageIds), agentId),
-    ).flatMap((row) => decodeConversationMessageJson(requiredStringColumn(row, "message_json")));
+    ).flatMap((row) => decodeConversationMessageJson(requiredStringColumn(row, "message_json"), row.status));
   }
 
   meetingMessages(agentId: string, mainThreadId: string, threadId: string, marker: string): ConversationMessage[] {

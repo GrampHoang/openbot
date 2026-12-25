@@ -98,6 +98,7 @@ export type {
 import { keepNewMessagesAfterStored } from "./database/thread-message-order";
 
 import { perfTimed } from "./perf-probe-hooks";
+import { shortMessageId } from "./short-message-id";
 
 export type { ProviderSession } from "./database/provider-sessions";
 export type { ThreadEventCompactionBatch } from "./database/thread-event-compaction";
@@ -515,7 +516,7 @@ export class OpenBotDatabase {
   }
 
   deletedConversationMessageIds(threadId: string): Set<string> {
-    return deletedThreadMessageIds(this.connection, threadId);
+    return new Set([...deletedThreadMessageIds(this.connection, threadId)].map(shortMessageId));
   }
 
   saveThreadFileHistory(history: StoredThreadFileHistory): void {

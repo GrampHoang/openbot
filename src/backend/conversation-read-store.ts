@@ -153,7 +153,6 @@ export class ConversationReadStore {
     if (stored && (!throughMessageId || this.#isAfter(threadId, stored, requestedKey))) {
       nextThroughMessageId = stored;
     }
-    nextThroughMessageId = this.#throughUnreadable(threadId, nextThroughMessageId);
     this.#saveCursor(threadId, memberId, nextThroughMessageId, "marked");
     return this.#withSupportedCursor(threadId, this.#stateFromDatabase(threadId, nextThroughMessageId), options);
   }
@@ -267,9 +266,9 @@ export class ConversationReadStore {
     options: ConversationMarkerExclusions,
   ): ConversationReadState {
     const through = this.#supportedCursor(threadId, state.throughMessageId, options);
-    const firstUnread = state.firstUnreadMessageId;
+    const { unreadCount, firstUnreadMessageId: firstUnread } = this.#fromReadable(threadId, state);
     return {
-      ...state,
+      unreadCount,
       firstUnreadMessageId: firstUnread && shortMessageId(firstUnread),
       throughMessageId: through && shortMessageId(through),
     };
@@ -319,16 +318,16 @@ export class ConversationReadStore {
     throw new Error("The stored conversation read cursor is malformed.");
   }
 
-  #throughUnreadable(threadId: string, throughMessageId: string | null): string | null {
-    const next = this.#stateFromDatabase(threadId, throughMessageId).firstUnreadMessageId;
-    if (!next) return throughMessageId;
+  #fromReadable(threadId: string, state: ConversationReadState): ConversationReadState {
+    const next = state.firstUnreadMessageId;
+    if (!next) return state;
     const row = cachedStatement(
       this.database.connection,
       "SELECT message_json FROM projection_thread_messages WHERE thread_id = ? AND message_id = ?",
     ).get(threadId, next);
     const unreadable =
       isDynamicRecord(row) && isString(row.message_json) && !decodeConversationMessageJson(row.message_json).length;
-    return unreadable ? this.#throughUnreadable(threadId, next) : throughMessageId;
+    return unreadable ? this.#fromReadable(threadId, this.#stateFromDatabase(threadId, next)) : state;
   }
 
   #messageExists(threadId: string, messageId: string): boolean {

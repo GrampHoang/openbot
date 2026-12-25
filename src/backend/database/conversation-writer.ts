@@ -9,6 +9,7 @@ import {
 } from "@openbot/contracts/ipc";
 import { type DynamicRecord, isDynamicRecord, isString } from "@openbot/contracts/runtime-values";
 import { perfTimed } from "../perf-probe-hooks";
+import { shortMessageId } from "../short-message-id";
 import type { AgentRoster } from "./agent-roster";
 import { recordThreadUsageMessage } from "./agent-usage";
 import { type DatabaseCore, deleteReceiptsOf, deleteThreadAttachments } from "./database-core";
@@ -403,7 +404,8 @@ export class ConversationWriter {
     known: ReadonlyMap<string, ConversationMessage> = new Map(),
   ): ConversationMessage[] {
     const stored = withStoredIds(this.#core.connection, threadId, written);
-    const messages = withoutDeletedMessages(this.#core.connection, threadId, stored);
+    const kept = new Set(withoutDeletedMessages(this.#core.connection, threadId, stored));
+    const messages = written.filter((_message, index) => stored[index] && kept.has(stored[index]));
     if (messages.length === 0) return [];
     const unknown = messages.filter((message) => !known.has(message.id));
     const fetched = new Map<string, ConversationMessage | null>();
@@ -414,10 +416,10 @@ export class ConversationWriter {
             `SELECT message_id, message_json FROM projection_thread_messages
              WHERE thread_id = ? AND message_id IN (${unknown.map(() => "?").join(", ")})`,
           )
-          .all(threadId, ...unknown.map((message) => message.id)),
+          .all(threadId, ...withStoredIds(this.#core.connection, threadId, unknown).map((message) => message.id)),
       ))
         fetched.set(
-          requiredStringColumn(row, "message_id"),
+          shortMessageId(requiredStringColumn(row, "message_id")),
           storedConversationMessage(JSON.parse(requiredStringColumn(row, "message_json"))),
         );
     return messages.filter((message) => {

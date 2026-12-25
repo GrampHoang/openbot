@@ -77,7 +77,7 @@ export function messagesFromThreadItems(
               found
                 ? promptMessage(found, row)
                 : teammateMessage(agentId, teammate, {
-                    id: index === 0 ? item.id : shortMessageId(`${item.id}:${teammate.messageId}`),
+                    id: index === 0 ? item.id : shortMessageId(`${items[pageIndex]?.id}:${teammate.messageId}`),
                     turnId: turn.id,
                     createdAt,
                   }),

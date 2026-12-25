@@ -462,14 +462,14 @@ function replyTargets(
   const rows = databaseRows(
     cachedStatement(
       connection,
-      `SELECT message_id, message_json FROM projection_thread_messages
+      `SELECT message_json, status FROM projection_thread_messages
        WHERE thread_id = ? AND message_id IN (SELECT value FROM json_each(?))
        ${filter}`,
     ).all(threadId, JSON.stringify(storedMessageIds(connection, threadId, targets))),
   );
   return Object.fromEntries(
     rows
-      .flatMap((row) => decodeConversationMessageJson(requiredStringColumn(row, "message_json")))
+      .flatMap((row) => decodeConversationMessageJson(requiredStringColumn(row, "message_json"), row.status))
       .map((message) => [message.id, message]),
   );
 }

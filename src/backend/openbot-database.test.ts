@@ -22,6 +22,7 @@ import { AgentRoutineStore } from "./agent-routine-store";
 import { ChannelRoutineStore } from "./channel-routine-store";
 import { ChannelStore } from "./channel-store";
 import { ConversationReadStore } from "./conversation-read-store";
+import type { DeletedEventCursor } from "./database/deleted-event-scrub";
 import { refreshThreadOrder } from "./database/thread-message-order";
 import { runCauseEffect } from "./effect-boundary";
 import { OpenBotDatabase } from "./openbot-database";
@@ -2658,6 +2659,56 @@ describe("OpenBotDatabase", () => {
     database.close();
   });
 
+  it("keeps the content, time and unread state of messages that a released build stored with bad fields (#7359)", async () => {
+    const database = await createDatabase();
+    const agent = testAgent();
+    const threadId = agent.threadId ?? "";
+    const longId = `encitem_${"Zm9v".repeat(34)}`;
+    storeReleasedMessages(database, agent, [
+      releasedMessage("no-status", 0, { status: undefined, reactions: [] }),
+      releasedMessage(longId, 1),
+      releasedMessage("unreadable", 2, { text: 7 }),
+    ]);
+    const { messages } = database.readConversation(agent.id, threadId);
+    const [first, long] = messages;
+    assert(first && long);
+    expect(database.changedConversationMessages(threadId, [first, long])).toEqual([]);
+    const edited = { ...long, text: "Edited" };
+    expect(database.changedConversationMessages(threadId, [first, edited])[0]).toBe(edited);
+    const { reactions: _reactions, ...imported } = { ...first, text: "Imported" };
+    database.upsertProviderHistoryMessage({ agentId: agent.id, threadId, message: imported });
+    expect(database.readConversationMessages(agent.id, threadId, ["no-status"])[0]).toMatchObject({
+      text: "Imported",
+      reactions: [],
+    });
+
+    const reads = new ConversationReadStore(database);
+    expect(reads.markReadForThread("member", threadId, long.id).unreadCount).toBe(0);
+    const reply = { ...first, id: "new-reply", createdAt: "2026-11-20T10:00:09.000Z" };
+    const write = { agentId: agent.id, threadId, activeTurnId: null, eventType: "conversation.updated" };
+    database.persistConversationChanges({ ...write, changedMessages: [reply] });
+    const unread = { unreadCount: 1, firstUnreadMessageId: "new-reply", throughMessageId: long.id };
+    expect(reads.readStateForThread("member", threadId)).toEqual(unread);
+    expect(reads.readState("member", database.readConversation(agent.id, threadId))).toEqual(unread);
+
+    const future = { ...reply, id: "future", createdAt: "2999-01-01T00:00:00.000Z" };
+    database.persistConversationChanges({ ...write, changedMessages: [future] });
+    const shown = { ...long };
+    database.keepNewMessagesAfterStored(threadId, [shown]);
+    expect(shown.createdAt).toBe(long.createdAt);
+
+    database.persistConversationChanges({ ...write, changedMessages: [{ ...long, text: "Private words" }] });
+    const eventText = () =>
+      JSON.stringify(database.connection.prepare("SELECT payload_json FROM orchestration_events").all());
+    expect(eventText()).toContain("Private words");
+    const deletion = { ...write, changedMessages: [], deletedMessageIds: [long.id], scrubEvents: false };
+    database.persistConversationChanges(deletion);
+    let cursor: DeletedEventCursor | null = { scope: "thread", ownerId: threadId };
+    while (cursor) cursor = database.scrubDeletedEvents(cursor);
+    expect(eventText()).not.toContain("Private words");
+    database.close();
+  });
+
   it("reads a workflow handoff that a released build stored with a long title", async () => {
     const root = await mkdtemp(join(tmpdir(), "openbot-db-long-routine-name-"));
     roots.push(root);
@@ -4347,6 +4398,7 @@ interface ReleasedMessage {
   replyToMessageId?: string;
   threadId?: string;
   plan?: number;
+  reactions?: string[];
 }
 
 function releasedMessage(id: string, second: number, extra: Partial<ReleasedMessage> = {}): ReleasedMessage {
