@@ -6,7 +6,6 @@ import { createOpenBotLogger } from "@openbot/logging";
 import { shortMessageId, withShortItemId } from "../short-message-id";
 
 const logger = createOpenBotLogger("stored-messages");
-const REPORTED_LIMIT = 1_000;
 const reported = new Set<string>();
 const MESSAGE_STATUSES = ["streaming", "completed", "failed", "interrupted"] as const;
 const NEEDED_FIELDS = { id: null, author: null, text: null, createdAt: null };
@@ -27,22 +26,16 @@ export function currentConversationMessage(value: unknown): ConversationMessage 
 export function readableConversationMessage(value: unknown, rowStatus?: unknown): ConversationMessage | null {
   const current = currentConversationMessage(isDynamicRecord(value) ? withShortItemId(value) : value);
   if (current) return current;
-  const stored = toCurrentKeys(value);
+  const stored = withRoutineNameInLimit(withoutEmptyReplyIds(toCurrentKeys(value)));
   if (!isDynamicRecord(stored)) return null;
   const { replyToMessageId: replyId } = stored;
   const fields = {
     ...NEEDED_FIELDS,
     ...withShortItemId(stored),
-    ...(isString(replyId) ? { replyToMessageId: shortMessageId(replyId) || null } : {}),
+    ...(isString(replyId) ? { replyToMessageId: shortMessageId(replyId) } : {}),
     status: [stored.status, rowStatus].find((status) => isOneOf(MESSAGE_STATUSES, status)) ?? "completed",
   };
-  let message: ConversationMessage = {
-    id: "unreadable",
-    author: "system",
-    text: "",
-    createdAt: "",
-    status: "completed",
-  };
+  let message: ConversationMessage = { id: "-", author: "system", text: "", createdAt: "", status: "completed" };
   const failedFields: string[] = [];
   for (const [key, field] of Object.entries(fields)) {
     const next = { ...message, [key]: field };
@@ -62,7 +55,7 @@ export function storedConversationMessage(value: unknown): ConversationMessage |
 
 function reportFailedFields(details: { messageId: string; hidden: boolean; failedFields: string[] }): void {
   const key = JSON.stringify(details);
-  if (details.failedFields.length === 0 || reported.has(key) || reported.size >= REPORTED_LIMIT) return;
+  if (details.failedFields.length === 0 || reported.has(key) || reported.size >= 1_000) return;
   reported.add(key);
   logger.warn("A stored message has fields that OpenBot cannot read.", details);
 }

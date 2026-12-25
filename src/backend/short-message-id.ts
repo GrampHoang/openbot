@@ -4,16 +4,12 @@ import { isString } from "@openbot/contracts/runtime-values";
 
 const PROVIDER_ID = /^([a-z]{1,16})_(.*)$/su;
 const HEX = /^[0-9a-f]+$/u;
-const SHORT_ID = /^[a-z]{1,16}_x?[0-9a-f]{64}$/u;
+export const SHORT_MESSAGE_ID = /^[a-z]{1,16}_x?[0-9a-f]{64}$/u;
 
 export function shortMessageId(id: string): string {
   if (id.length <= INPUT_LIMITS.identifier) return id;
   const [, kind = "id", rest = ""] = PROVIDER_ID.exec(id) ?? [];
   return `${kind}_${HEX.test(rest) ? "" : "x"}${createHash("sha256").update(id).digest("hex")}`;
-}
-
-export function canBeShortenedId(id: string): boolean {
-  return SHORT_ID.test(id);
 }
 
 export function withShortItemId<T extends { id?: unknown } | null>(item: T): T {

@@ -102,7 +102,7 @@ export class ConversationReadStore {
   readState(memberId: string, snapshot: ConversationSnapshot): ConversationReadState {
     if (!snapshot.threadId) return emptyReadState();
     const cursor = this.#storedCursor(snapshot.threadId, memberId);
-    const stored = cursor && shortMessageId(cursor);
+    const stored = cursor && this.#shownCursor(snapshot, snapshot.threadId, cursor);
     if (stored === undefined) {
       const migrated = this.#migrationCursor(snapshot.threadId);
       const baseline = migrated && shortMessageId(migrated);
@@ -316,6 +316,17 @@ export class ConversationReadStore {
     const value = row.through_message_id;
     if (value === null || isString(value)) return value;
     throw new Error("The stored conversation read cursor is malformed.");
+  }
+
+  #shownCursor({ messages }: ConversationSnapshot, threadId: string, cursor: string): string | null {
+    const shownIds = new Set(messages.map((message) => message.id));
+    let id: string | null = cursor;
+    while (id && !shownIds.has(shortMessageId(id))) {
+      const key = this.#messageOrderKey(threadId, id);
+      if (!key) return cursor;
+      id = this.#messageBefore(threadId, key);
+    }
+    return id && shortMessageId(id);
   }
 
   #fromReadable(threadId: string, state: ConversationReadState): ConversationReadState {

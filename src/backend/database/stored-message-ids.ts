@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { INPUT_LIMITS } from "@openbot/contracts/input-limits";
-import { canBeShortenedId, shortMessageId } from "../short-message-id";
+import { SHORT_MESSAGE_ID, shortMessageId } from "../short-message-id";
 import { databaseRows, requiredStringColumn } from "./database-rows";
 import { cachedStatement } from "./statement-cache";
 
@@ -9,7 +9,7 @@ const LONG_IDS_SQL = ["projection_thread_messages", "projection_deleted_thread_m
   .join(" UNION ");
 
 export function storedMessageIds(db: DatabaseSync, threadId: string, ids: readonly string[]): string[] {
-  if (!ids.some(canBeShortenedId)) return [...ids];
+  if (!ids.some((id) => SHORT_MESSAGE_ID.test(id))) return [...ids];
   const rows = cachedStatement(db, LONG_IDS_SQL).all({ thread: threadId, limit: INPUT_LIMITS.identifier });
   const longIds = databaseRows(rows).map((row) => requiredStringColumn(row, "message_id"));
   const stored = new Map(longIds.map((id) => [shortMessageId(id), id]));

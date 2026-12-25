@@ -2625,6 +2625,7 @@ describe("OpenBotDatabase", () => {
     const database = await createDatabase();
     const agent = testAgent();
     const threadId = agent.threadId ?? "";
+    const routine = { routineId: "r", runId: "run", name: "n".repeat(500), scheduledFor: "2026-11-20T10:00:00.000Z" };
     const unreadable = Array.from({ length: 4 }, (_, index) =>
       releasedMessage(`bad-${index}`, 10 + index, { text: 7 }),
     );
@@ -2634,7 +2635,7 @@ describe("OpenBotDatabase", () => {
       [
         releasedMessage("no-status", 0, { status: undefined, threadId }),
         releasedMessage("streaming-row", 1, { status: undefined }),
-        releasedMessage("bad-part", 2, { plan: 5, itemType: "agentMessage" }),
+        releasedMessage("bad-part", 2, { plan: 5, itemType: "agentMessage", replyToMessageId: "", routine }),
         ...unreadable,
       ],
       { "streaming-row": "streaming" },
@@ -2647,7 +2648,7 @@ describe("OpenBotDatabase", () => {
       ["streaming-row", "streaming"],
       ["bad-part", "completed"],
     ]);
-    expect(messages[2]).toMatchObject({ itemType: "agentMessage" });
+    expect(messages[2]).toMatchObject({ itemType: "agentMessage", replyToMessageId: null, routine: { runId: "run" } });
     expect(messages[2]).not.toHaveProperty("plan");
     expect(database.readConversationRuntime(agent.id, threadId).latestMessage?.id).toBe("bad-part");
     expect(database.readConversationPage(agent.id, threadId, { type: "latest" }, 2).messages.at(-1)?.id).toBe(
@@ -2689,6 +2690,9 @@ describe("OpenBotDatabase", () => {
     database.persistConversationChanges({ ...write, changedMessages: [reply] });
     const unread = { unreadCount: 1, firstUnreadMessageId: "new-reply", throughMessageId: long.id };
     expect(reads.readStateForThread("member", threadId)).toEqual(unread);
+    expect(reads.readState("member", database.readConversation(agent.id, threadId))).toEqual(unread);
+
+    reads.markUnreadForThread("member", threadId, "new-reply");
     expect(reads.readState("member", database.readConversation(agent.id, threadId))).toEqual(unread);
 
     const future = { ...reply, id: "future", createdAt: "2999-01-01T00:00:00.000Z" };
@@ -4398,6 +4402,7 @@ interface ReleasedMessage {
   replyToMessageId?: string;
   threadId?: string;
   plan?: number;
+  routine?: { routineId: string; runId: string; name: string; scheduledFor: string };
   reactions?: string[];
 }
 
