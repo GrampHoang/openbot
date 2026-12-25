@@ -2555,11 +2555,20 @@ The reader accepts only an `https` address. The rolling 5-hour window (the short
 `limits[]`, else `usages.limit_5h`) fills the primary window. The weekly quota (`usage`, else
 `usages.limit_7d`) and the monthly quota (`usages.limit_month_total`) share the secondary window and
 `tertiary`, as OpenCode's do: the one that stops a turn first is the secondary window. No sign-in, a
-401, 403 or 404, or an answer with no quota gives no reading. The token lasts 15 minutes, and the CLI refreshes it only during a turn, so an
-expired token fails the read and the dock keeps the last reading. An account with no Kimi Code plan
+401, 403 or 404, or an answer with no quota gives no reading. The token lasts 15 minutes. Only the CLI renews it: during a turn and,
+for Kimi Code 2.x, right after it answers `initialize`. An expired token fails the read with no request, and the
+dock keeps the last reading. A completed Kimi turn reads the usage again, at most once a minute. An account with no Kimi Code plan
 has no reading, so a Kimi limit failure stays a turn error. The dock poll calls `readKimiUsage`
 directly, with the CLI that the last Kimi client ran on, so it does not start or wake the CLI for a
 reading. Before a Kimi client runs, the poll has no reading.
+
+**Refresh usage** with an expired token starts `kimi acp` for a moment (`KimiSignInRenewal`,
+`src/backend/kimi-sign-in-renewal.ts`). It sends only `initialize`, waits until the CLI saved a new token, stops the
+process and reads the usage. OpenBot never sends the refresh token or writes the sign-in file: each renewal
+replaces the refresh token, and the CLI protects it with its own lock, also from a Kimi process that runs. The
+refresh waits 20 seconds at most, but the process can stay for 2 minutes: a stop during the CLI's request loses
+the new token and can sign the user out. One process runs at a time, at most once a minute. The Python CLI 1.x
+renews only with a session, so a refresh does not start it.
 
 No frozen Team API protocol knows `kimi`. The host hides Kimi agents, models, status, and sign-in
 state from peers below protocol 8, and `providers-v8` carries it.
@@ -3092,6 +3101,10 @@ them uses. A joined
 server offers it with `usage-refresh-v1` (`POST /v1/usage/refresh`); without it, the button asks for the kept
 reading as before. When Claude answers HTTP 429, Claude Code can return its last answer, up to an hour old,
 without a sign of it, so OpenBot takes it as a new reading.
+
+An expired sign-in token that the reader finds in the provider's own file (Kimi) sends no request, so it starts no
+wait: the first read after the CLI renewed the token gets the usage. **Refresh usage** still says that the
+usage could not be read while the token is expired.
 
 A window that resets after the last read starts a read before the four minutes end, but not during the
 wait after a failure; a window that had already reset when the provider sent the reading does not.
