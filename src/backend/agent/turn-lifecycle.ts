@@ -7061,8 +7061,9 @@ export class TurnLifecycle {
     if (!childThreadId) return;
     const kind = getString(item, "kind");
     const starts = kind === "started" || kind === "interacted";
-    if (starts && (kind === "started" || !this.#codexChildren.has(childThreadId)))
-      this.#trackCodexChild(childThreadId, { agentId, threadId, turnId }, client);
+    const tracked = kind === "started" ? undefined : this.#codexChildren.get(childThreadId);
+    if (starts && (!tracked || !this.#codexOwners.has(childThreadId)))
+      this.#trackCodexChild(childThreadId, tracked ?? { agentId, threadId, turnId }, client);
     const parent = this.#codexChildren.get(childThreadId) ?? { agentId, threadId, turnId };
     if (starts) this.#linkCodexChildUsage(childThreadId, parent, getString(item, "model"), kind === "started");
     else if (!this.#runningTurns.has(parent.turnId)) this.#codexChildUsage.delete(childThreadId);
@@ -7129,9 +7130,11 @@ export class TurnLifecycle {
   }
 
   #forgetCodexSession(threadId: string, client?: AgentClient): void {
-    for (const [child, owner] of this.#codexOwners)
-      if ((!client || owner.client === client) && (child === threadId || owner.threadId === threadId))
-        this.#codexOwners.delete(child);
+    for (const [child, owner] of this.#codexOwners) {
+      if (client && owner.client !== client) continue;
+      const works = this.#codexChildTurns.get(child)?.client === owner.client;
+      if (child === threadId || (owner.threadId === threadId && !works)) this.#codexOwners.delete(child);
+    }
   }
 
   #trackCodexChild(child: string, parent: CodexSubagentParent, client: AgentClient): void {
@@ -7169,10 +7172,8 @@ export class TurnLifecycle {
     const owner = this.#codexOwners.get(child);
     if (!owner || owner.client !== client) return;
     const { agentId, threadId } = owner;
-    if (
-      this.#conversation.agentForThread(threadId) !== agentId ||
-      this.#conversation.openClientFor(threadId) !== client
-    ) {
+    const openClient = this.#conversation.openClientFor(threadId);
+    if (this.#conversation.agentForThread(threadId) !== agentId || (openClient && openClient !== client)) {
       this.#codexOwners.delete(child);
       return;
     }
