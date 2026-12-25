@@ -1309,10 +1309,17 @@ async function run() {
           (await runCauseEffect(agents.messaging.prepare({ delivery: request.delivery, managedAttachments: [] })))
             ?.text ?? "";
         assert.ok(prompt.includes(NO_OWNER_CHECK_RULE), "The owner's group message lifted the limits of a group.");
-        await runCauseEffect(agents.messaging.stop(link.linkId, OWNER));
+        const stop = message({
+          chat: OWNER_GROUP,
+          fromMe: true,
+          text: "stop",
+          quotedId: reply.key.id ?? "",
+          quotedParticipant: OWNER_JID,
+        });
+        phone.current().receive([stop]);
         await until(() => mailbox.unresolvedMessagingDeliveries(link.linkId).length === 0, "the stopped request");
         await runCauseEffect(messaging.removeWhatsAppSender(OWNER, OWNER_GROUP));
-        return { ownerReplyToPost: "started", echo: "ignored" };
+        return { ownerReplyToPost: "started", echo: "ignored", ownerStop: "stopped" };
       },
     );
 
@@ -4000,11 +4007,12 @@ async function run() {
         const mentionsOnly = {
           ...everyGroup,
           rules: { ...everyGroup.rules, everyMessage: new Set<string>() },
-          threadOf: (messageId: string) => (["GROUPMENU", "MEMBER-REQUEST"].includes(messageId) ? messageId : null),
+          threadOf: (messageId: string) =>
+            ["GROUPMENU", "MEMBER-REQUEST", "OWN-REQUEST"].includes(messageId) ? messageId : null,
         };
         const readOnlyGroup = { ...everyGroup, rules: { ...everyGroup.rules, readOnly: new Set([GROUP]) } };
         const fromOwner = async (
-          input: { text: string; quotedId?: string; mentions?: string[] },
+          input: { text: string; quotedId?: string; quotedParticipant?: string; mentions?: string[] },
           context: Parameters<typeof whatsAppInbound>[1],
         ) =>
           (
@@ -4012,15 +4020,21 @@ async function run() {
               message({
                 chat: GROUP,
                 fromMe: true,
-                ...input,
                 ...(input.quotedId ? { quotedParticipant: OWNER_JID } : {}),
+                ...input,
               }),
               context,
             )
           )?.type ?? "saved";
         const plainText = { text: "What is on my list?" };
         const toPost = { text: "Do it", quotedId: "GROUPMENU" };
-        const toMember = { text: "yes", quotedId: "MEMBER-REQUEST" };
+        const toMember = {
+          text: "yes",
+          quotedId: "MEMBER-REQUEST",
+          quotedParticipant: `${MEMBER}@s.whatsapp.net`,
+        };
+        const toOwnRequest = { text: "stop", quotedId: "OWN-REQUEST" };
+        const toOwnChatter = { text: "one more thing", quotedId: "OWN-CHATTER" };
         const ownMention = { text: `@${OWNER} do it`, mentions: [OWNER_JID] };
         const busy = { text: sourceText("status.messaging.busy"), quotedId: "GROUPMENU" };
         const ownerMessages = {
@@ -4034,6 +4048,8 @@ async function run() {
             toPost: await fromOwner(toPost, mentionsOnly),
             mention: await fromOwner(ownMention, mentionsOnly),
             toMember: await fromOwner(toMember, mentionsOnly),
+            toOwnRequest: await fromOwner(toOwnRequest, mentionsOnly),
+            toOwnChatter: await fromOwner(toOwnChatter, mentionsOnly),
             otherOpenBot: await fromOwner(busy, mentionsOnly),
           },
           readOnly: {
@@ -4050,6 +4066,8 @@ async function run() {
               toPost: "message",
               mention: "message",
               toMember: "saved",
+              toOwnRequest: "message",
+              toOwnChatter: "saved",
               otherOpenBot: "saved",
             },
             readOnly: { plain: "saved", toPost: "saved" },

@@ -949,8 +949,8 @@ direct chat does.
 
 A message that the linked number itself sends in an allowed group follows the mode of the group, as a
 message of a member does (#7941). In a “Mentions only” group it starts work only when it mentions the
-number or replies to an OpenBot post. A reply to another member's request is only saved, because there
-the owner answers that person. OpenBot's own posts are dropped by message ID (`isOwnPost`) before the
+number, replies to an OpenBot post, or replies to a request of the linked number, such as “stop”. A
+reply to another member's request is only saved, because there the owner answers that person. OpenBot's own posts are dropped by message ID (`isOwnPost`) before the
 sender decision. When a second OpenBot uses the same number, its posts look like messages of the owner.
 So the known status texts (`isOtherOpenBotPost`) are only saved, and `WhatsAppOwnMessageLimit` limits
 the linked number's requests in each group as it does in “Message yourself”. A group gets no pause

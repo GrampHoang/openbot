@@ -2820,8 +2820,10 @@ restrict or block a number that it sees as automated.
   senders.
 - **Read from WhatsApp.** WhatsApp gives a linked device every message of the account. OpenBot reads
   only the owner's own "Message yourself" chat, direct messages of the contacts the owner allowed, and
-  the groups the owner allowed, where a request starts only from a mention of the number or a reply in
-  a conversation that an agent answers. Every other chat is dropped when it arrives and is not stored.
+  the groups the owner allowed. In a group, a request starts only from a mention of the number or a
+  reply in a conversation that an agent answers. In a group set to “Every message”, each message is a
+  request. This includes the messages that the owner sends in the group from the linked number. The
+  agent and its provider get each request. Every other chat is dropped when it arrives and is not stored.
   When a device links, WhatsApp sends it a first part of the account's history; OpenBot keeps from it
   only contact names and the phone forms of contacts, in memory, and drops the messages. It does not
   ask WhatsApp for the full or recent history.

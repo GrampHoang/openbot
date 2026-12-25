@@ -202,8 +202,10 @@ export async function whatsAppInbound(
 
   const quotedThread = quotedId ? context.threadOf(quotedId) : null;
   const everyMessage = isGroup && answersEveryMessage(context.rules, chatJid);
-  const ownGroupChatter =
-    isGroup && Boolean(key.fromMe) && (isOtherOpenBotPost(text) || !(everyMessage || namesMe || repliesToPost));
+  const quotedAuthor = jidNormalizedUser(contextInfo?.participant ?? "");
+  const repliesToOwnRequest = quotedThread !== null && (await ownMentions([quotedAuthor], context)).size > 0;
+  const addressesAgent = everyMessage || namesMe || repliesToPost || repliesToOwnRequest;
+  const ownGroupChatter = isGroup && Boolean(key.fromMe) && (isOtherOpenBotPost(text) || !addressesAgent);
   const savedOnly = historyOnly || ownGroupChatter;
   const threadKey = !isGroup ? WHATSAPP_DIRECT_THREAD : (quotedThread ?? (everyMessage ? WHATSAPP_DIRECT_THREAD : id));
   const target: MessageTarget = {
