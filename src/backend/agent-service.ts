@@ -262,7 +262,7 @@ import {
 } from "@openbot/contracts/team-protocol/model-switch-error-v1";
 import type { ProviderAccountsPart } from "@openbot/contracts/team-protocol/provider-accounts-events-v1";
 import type { QueueEditRequest } from "@openbot/contracts/team-protocol/queue-edit-v1";
-import { matchingSourceKeys, sourceText } from "@openbot/i18n/source";
+import { isUnwrappedSourceText, sourceText, withoutMaxOutputStep } from "@openbot/i18n/source";
 import { createOpenBotLogger, redactText, toLogValue } from "@openbot/logging";
 import { meetCommand } from "@openbot/team-client/meet-transcript";
 import { workflowMediaCreditsOf, workflowMediaProvidersOf } from "@openbot/team-client/workflow-decoding";
@@ -12544,15 +12544,11 @@ const MODEL_SWITCH_TEXT = {
 const MODEL_SWITCH_NOTE_REASON_LIMIT = 400;
 
 function switchNoteReason(failureReason: string): string {
-  const keys =
-    failureReason.length <= MODEL_SWITCH_NOTE_REASON_LIMIT && !failureReason.includes("\n")
-      ? matchingSourceKeys(failureReason)
-      : [];
-  if (keys.includes("error.provider.opencodeOutputLimitEndpoint"))
-    return sourceText("error.provider.opencodeOutputLimit");
-  if (keys.includes("error.provider.opencodeOutputLimitEndpointNoLowerEffort"))
-    return sourceText("error.provider.opencodeOutputLimitNoLowerEffort");
-  return keys.length > 0 ? failureReason : "";
+  const readable =
+    failureReason.length <= MODEL_SWITCH_NOTE_REASON_LIMIT &&
+    !failureReason.includes("\n") &&
+    isUnwrappedSourceText(failureReason);
+  return readable ? withoutMaxOutputStep(failureReason) : "";
 }
 
 const MODEL_SWITCH_NOTE_REASONS = {
