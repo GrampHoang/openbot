@@ -336,6 +336,31 @@ async function checkKimi() {
     assert.equal(requests.length - requestsBefore, 1, "A second turn in the same minute sends no request.");
     report.cases.push({ name: "a Kimi turn reads the usage again", details: { pushed }, passed: true });
 
+    skewMs += 2 * MINUTE;
+    writeFileSync(signInFile, kimiSignIn("fifth", -1));
+    writeFileSync(renewedSignIn, JSON.stringify({}));
+    const requestsBeforeRefresh = requests.length;
+    const refreshFailed = await refresh();
+    await rm(renewedSignIn);
+    assert.equal(refreshFailed, true, "A refresh fails while the token stays expired.");
+    writeFileSync(signInFile, kimiSignIn("sixth", 15));
+    const pushedBefore = pushed.length;
+    await turn(agent.id, "A message right after the failed refresh.");
+    await waitFor("the usage update after the failed refresh", () => pushed.length > pushedBefore);
+    await turn(agent.id, "One more message in the same minute.");
+    await percent();
+    assert.deepEqual(
+      requests.slice(requestsBeforeRefresh),
+      ["sixth"],
+      "A turn less than a minute after a failed refresh sends one request.",
+    );
+    assert.equal(pushed.at(-1), requests.length, "The reading after the failed refresh goes to the views.");
+    report.cases.push({
+      name: "a Kimi turn right after a failed refresh reads the usage",
+      details: { refreshFailed, pushed: pushed.slice(pushedBefore) },
+      passed: true,
+    });
+
     await runCauseEffect(kimi.stop());
     writeFileSync(kimiSignInFile(kimiPythonHome), kimiSignIn("python", -1));
     kimi = await useKimi("1.52.0");

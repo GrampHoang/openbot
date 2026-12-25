@@ -3103,7 +3103,7 @@ reading as before. When Claude answers HTTP 429, Claude Code can return its last
 without a sign of it, so OpenBot takes it as a new reading.
 
 An expired sign-in token that the reader finds in the provider's own file (Kimi) sends no request, so it starts no
-wait: the first read after the CLI renewed the token gets the usage. **Refresh usage** still says that the
+wait, also not from the refresh or the reading before it: the first read after the CLI renewed the token gets the usage. **Refresh usage** still says that the
 usage could not be read while the token is expired.
 
 A window that resets after the last read starts a read before the four minutes end, but not during the

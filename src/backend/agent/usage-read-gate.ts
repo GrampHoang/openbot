@@ -62,7 +62,10 @@ export class UsageReadGate {
           ),
           Effect.tapError((error) =>
             Effect.sync(() => {
-              if (options.startsNoWait?.(error)) return;
+              if (options.startsNoWait?.(error)) {
+                if (this.#failures === 0) this.#nextReadAt = 0;
+                return;
+              }
               this.#failed(generation, failureGeneration, options.retriesSoon?.(error) === true);
             }),
           ),
