@@ -12,7 +12,6 @@ import { type VaultCsvImportCount, vaultCsvParts } from "./vault-csv-parts";
 
 const EXPECTED_LIST_BYTES = Math.floor(TEAM_PROTOCOL_V2_MAX_JSON_FRAME_BYTES * 0.75);
 const LARGEST_LIST_BYTES = Math.floor(TEAM_PROTOCOL_V2_MAX_JSON_FRAME_BYTES * 0.9);
-const SMALLEST_PART_ROWS = 50;
 const NEW_ITEM_ID = "00000000-0000-4000-8000-000000000000";
 
 type Items = readonly VaultItemSummary[];
@@ -71,6 +70,14 @@ function vaultImportFits(saved: Items, logins: readonly CsvLogin[]): boolean {
   return listFits(saved, added, EXPECTED_LIST_BYTES);
 }
 
+function smallerParts(part: string): readonly string[] | null {
+  for (const limit of [Math.ceil(part.length * 0.6), part.length - 1]) {
+    const split = vaultCsvParts(part, limit);
+    if (split.kind === "parts") return split.parts;
+  }
+  return null;
+}
+
 export async function importVaultCsvParts(
   parts: readonly string[],
   host: {
@@ -95,9 +102,9 @@ export async function importVaultCsvParts(
   for (let part = queue.shift(); part !== undefined; part = queue.shift()) {
     const { logins } = parseLoginCsv(part);
     if (checked && !listFits(saved, importedItems(logins), LARGEST_LIST_BYTES)) {
-      const smaller = vaultCsvParts(part, Math.ceil(part.length * 0.6));
-      if (logins.length < SMALLEST_PART_ROWS || smaller.kind !== "parts") throw host.listTooLarge(total.imported);
-      queue.unshift(...smaller.parts);
+      const smaller = smallerParts(part);
+      if (!smaller) throw host.listTooLarge(total.imported);
+      queue.unshift(...smaller);
       continue;
     }
     try {

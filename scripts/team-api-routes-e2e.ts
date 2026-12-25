@@ -24090,18 +24090,19 @@ try {
     );
     const nearCsv = exported("near", 1_900, 250);
     const near = await importFile(nearCsv);
-    const nearAgain = await importFile(nearCsv);
+    await importFile(exported("fill", 5_000 - 20 - vault.state().items.length, 0));
     const room = 5_000 - vault.state().items.length;
+    const nearAgain = await importFile(nearCsv);
     const changed = await importFile(exported("near", 1_900, 250, `${csvPassword}-new`));
     const full = await listed();
     check(
-      "near the limit the same file can be imported again, and changed passwords stop the import before the list passes its limit: the list still shows every item in one WebRTC frame",
+      "with 20 free places the same file can be imported again, and changed passwords stop the import before the list passes its limit: the list still shows every item in one WebRTC frame",
       isDeepStrictEqual(near.total, { imported: 1_900, skipped: 0 }) &&
         isDeepStrictEqual(nearAgain.total, { imported: 0, skipped: 1_900 }) &&
-        room < 100 &&
-        /^full after \d+$/u.test(changed.stopped) &&
+        room === 20 &&
+        changed.stopped === "full after 20" &&
         full.reply.status === 200 &&
-        full.items.length <= 5_000 &&
+        full.items.length === 5_000 &&
         full.items.length === vault.state().items.length &&
         Buffer.byteLength(full.reply.text) < TEAM_PROTOCOL_V2_MAX_JSON_FRAME_BYTES,
       { near, nearAgain, room, changed, items: full.items.length, bytes: Buffer.byteLength(full.reply.text) },
