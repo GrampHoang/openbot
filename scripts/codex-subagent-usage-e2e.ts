@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -18,6 +18,7 @@ const root = await mkdtemp(join(tmpdir(), "openbot-codex-subagent-usage-"));
 const userData = join(root, "user-data");
 const home = join(root, "home");
 const fakeCodex = join(root, "codex");
+const handOverPath = join(root, "hand-over");
 
 process.env.HOME = home;
 process.env.CODEX_HOME = join(home, ".codex");
@@ -31,6 +32,7 @@ const { MailboxStore } = await import("../src/backend/mailbox-store");
 const { OpenBotDatabase } = await import("../src/backend/openbot-database");
 
 const FAKE_CODEX = `#!/usr/bin/env node
+const fs = require("node:fs");
 if (process.argv.includes("--version")) {
   process.stdout.write("codex-cli 0.179.0\\n");
   process.exit(0);
@@ -113,6 +115,7 @@ const resumeHelper = async (threadId, turnId) => {
   activity("interacted");
   finish("child-2", "resumed-1");
   const helperEnded = await readAgent("child-2", "resumed-1");
+  activity("completed");
   start("child-2", "resumed-2");
   const resumedAgain = await readAgent("child-2", "resumed-2");
   activity("completed");
@@ -127,6 +130,52 @@ const resumeHelper = async (threadId, turnId) => {
   const results = { resumed, approval, earlierTurn, earlierApproval, helperEnded, resumedAgain, parentEnded, endedApproval, unknown, closed };
   write({ method: "item/completed", params: { threadId, turnId, item: { type: "agentMessage", id: "message-" + turnId, text: "Access: " + JSON.stringify(results), phase: "final_answer" } } });
   finish(threadId, turnId);
+};
+const handOver = async (threadId, turnId, order) => {
+  const start = (child, id) => write({ method: "turn/started", params: { threadId: child, turn: { id } } });
+  const finish = (child, id, status = "completed") => write({ method: "turn/completed", params: { threadId: child, turn: { id, status } } });
+  const item = (item) => write({ method: "item/completed", params: { threadId, turnId, item } });
+  const helper = order === "sent-input" ? "child-1" : order === "older-work" ? "helper-long-work" : "helper-" + order;
+  const activity = (kind) => item({ type: "subAgentActivity", id: order + "-" + kind, kind, agentThreadId: helper, agentPath: "/root/" + order });
+  const endParent = async () => {
+    item({ type: "agentMessage", id: "message-" + turnId, text: "The helper goes on.", phase: "final_answer" });
+    finish(threadId, turnId);
+    while (!fs.existsSync(${JSON.stringify(handOverPath)} + "-" + order + "-ended")) await new Promise((done) => setTimeout(done, 25));
+  };
+  const endWork = (status) => {
+    finish(helper, helper + "-work", status);
+    activity("completed");
+  };
+  const next = order + "-next";
+  if (order === "sent-input") {
+    item({ type: "collabAgentToolCall", id: order, tool: "sendInput", status: "completed", senderThreadId: threadId, receiverThreadIds: [helper], prompt: "Go on.", model: null, agentsStates: { [helper]: { status: "completed", message: "Summary." } } });
+    start(helper, next);
+    await endParent();
+  } else {
+    if (order !== "older-work") {
+      activity("started");
+      start(helper, helper + "-work");
+      while ((await readAgent(helper, helper + "-work")) === "refused") await new Promise((done) => setTimeout(done, 25));
+    }
+    if (order === "long-work") return endParent();
+    activity("interacted");
+    if (order === "queued") {
+      endWork();
+      start(helper, next);
+      await endParent();
+    } else {
+      await endParent();
+      endWork(order === "stopped" ? "interrupted" : "completed");
+      start(helper, next);
+    }
+  }
+  const read = await readAgent(helper, next);
+  const approval = await consent(helper, next);
+  finish(helper, next);
+  const ended = await readAgent(helper, next);
+  const path = ${JSON.stringify(handOverPath)} + "-" + order;
+  fs.writeFileSync(path + ".tmp", JSON.stringify({ read, approval, ended }));
+  fs.renameSync(path + ".tmp", path);
 };
 const answer = (message) => {
   const params = message.params || {};
@@ -153,6 +202,8 @@ const answer = (message) => {
         return write({ method: "turn/completed", params: { threadId: params.threadId, turn: { id: turnId, status: "completed" } } });
       }
       write({ method: "turn/started", params: { threadId: params.threadId, turn: { id: turnId } } });
+      const order = /hand over ([a-z-]+)/.exec(input)?.[1];
+      if (order) return void handOver(params.threadId, turnId, order);
       if (input.includes("resume the helper")) return void resumeHelper(params.threadId, turnId);
       if (input.includes("use subagents")) runSubagents(params.threadId, turnId);
       else if (input.includes("follow up")) followUp(params.threadId, turnId);
@@ -230,6 +281,7 @@ const report: {
   childCounters?: Record<string, UsageTokens>;
   analytics?: { estimatedCostUsd: number | null; processedTokens: number; unpricedRecords: number };
   helperAccess?: Record<string, string>;
+  accessAfterParentTurn?: Record<string, Record<string, string>>;
   passed: boolean;
   error?: string;
 } = { passed: false };
@@ -464,6 +516,29 @@ try {
     approvalCards,
     [{ threadId: chatThread, turnId: accessMessage.turnId }],
     "The approval card shows in the current parent turn.",
+  );
+
+  const accessAfterParentTurn: Record<string, Record<string, string>> = {};
+  report.accessAfterParentTurn = accessAfterParentTurn;
+  for (const order of ["message-first", "queued", "sent-input", "long-work", "older-work", "stopped"]) {
+    await runCauseEffect(agents.sendMessage({ agentId: agent.id, text: `Please hand over ${order}.` }));
+    await waitFor(`the parent turn of ${order} to end`, () => idle(agent.id));
+    writeFileSync(`${handOverPath}-${order}-ended`, "");
+    if (order === "long-work") continue;
+    await waitFor(`the helper of ${order}`, () => existsSync(`${handOverPath}-${order}`));
+    accessAfterParentTurn[order] = JSON.parse(readFileSync(`${handOverPath}-${order}`, "utf8"));
+  }
+  const goesOn = { read: agent.id, approval: "accept", ended: "refused" };
+  assert.deepEqual(
+    accessAfterParentTurn,
+    {
+      "message-first": goesOn,
+      queued: goesOn,
+      "sent-input": goesOn,
+      "older-work": goesOn,
+      stopped: { read: "refused", approval: "decline", ended: "refused" },
+    },
+    "A resumed helper keeps its tools after its parent turn ends, but not after a stop.",
   );
   report.passed = true;
 } catch (error) {
