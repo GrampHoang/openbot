@@ -757,28 +757,36 @@ async function runRelayPlanContinuation(
         ),
       };
     };
-    const readShortReplies = async (requests: readonly { text: string; ends: string }[]): Promise<ShortReplyChat> => {
+    const readShortReplies = async (
+      requests: readonly { text: string; ends: string }[],
+      inThread = false,
+    ): Promise<ShortReplyChat> => {
       const texts = requests.map(({ text }) => text);
       const writer = await createAgent(texts.join(", "));
-      const threadId = store.list().find((item) => item.id === writer.id)?.threadId ?? "";
+      let threadId = store.list().find((item) => item.id === writer.id)?.threadId ?? "";
+      let taskId: string | undefined;
       const errorsBefore = errors.length;
-      const statusOf = (request: string) =>
-        agents.listQueue(writer.id).deliveries.find((delivery) => delivery.text === request)?.status ?? "";
       const shownAfter = (request: string) => {
         const saved = database.readConversationPage(writer.id, threadId, { type: "latest" }, 200).messages;
-        return saved
-          .slice(saved.findLastIndex((message) => message.author === "user" && message.text === request) + 1)
+        const sentAt = saved.findLastIndex((message) => message.author === "user" && message.text === request);
+        const shown = saved
+          .slice(sentAt + 1)
           .flatMap(({ itemType, text }) => (itemType === "commentary" || !text ? [] : [`${itemType}: ${text}`]));
+        return { status: saved[sentAt]?.delivery?.status ?? saved[sentAt]?.status ?? "", shown };
       };
       for (const { text, ends } of requests) {
-        await runCauseEffect(agents.sendMessage({ agentId: writer.id, text }));
-        await waitForProvider(
-          `the request "${text}" to end with "${ends}"`,
-          () => shownAfter(text).at(-1)?.endsWith(ends) && SETTLED.includes(statusOf(text)) && idle(writer.id),
-        );
+        if (inThread && taskId === undefined) {
+          const task = await runCauseEffect(agents.startTask({ agentId: writer.id, text }));
+          taskId = task.id;
+          threadId = task.threadId;
+        } else await runCauseEffect(agents.sendMessage({ agentId: writer.id, text, ...(taskId ? { taskId } : {}) }));
+        await waitForProvider(`the request "${text}" to end with "${ends}"`, () => {
+          const { status, shown } = shownAfter(text);
+          return shown.at(-1)?.endsWith(ends) && SETTLED.includes(status) && idle(writer.id);
+        });
       }
       const last = texts.at(-1) ?? "";
-      return { requests: texts, status: statusOf(last), shown: shownAfter(last), errors: errors.slice(errorsBefore) };
+      return { requests: texts, ...shownAfter(last), errors: errors.slice(errorsBefore) };
     };
     if (provider === "opencode") {
       const work = { text: "DOT WORK", ends: "The report is ready." };
@@ -792,6 +800,7 @@ async function runRelayPlanContinuation(
         [{ text: "DOT STEP", ends: sent }],
       ])
         shortReplies.push(await readShortReplies(requests));
+      shortReplies.push(await readShortReplies([work, { text: "DOT DONE", ends: noAnswer }], true));
       return { ...NOTHING_CONTINUED, shortReplies };
     }
     const nextSteps: NextStepNotes[] = [];
@@ -1428,8 +1437,14 @@ try {
         errors: [noAnswer],
       },
       { requests: ["DOT STEP"], ...continued, shown: ["final_answer: .", ...continued.shown] },
+      {
+        requests: ["DOT WORK", "DOT DONE"],
+        status: "completed",
+        shown: [`no-answer-notice: ${noAnswer}`],
+        errors: [],
+      },
     ],
-    "OpenCode: a reply of only punctuation continues through the finish check, or shows the no-answer notice.",
+    "OpenCode: a reply of only punctuation continues through the finish check, or shows the no-answer notice, which a thread does not report to the main chat.",
   );
 
   const lateReads = new Map(report.cursorPlanContinuation.nextSteps.map((found) => [found.kind, found]));

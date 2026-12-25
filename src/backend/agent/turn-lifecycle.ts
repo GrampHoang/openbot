@@ -5729,8 +5729,16 @@ export class TurnLifecycle {
           heldNoAnswerNotice !== undefined &&
           !(heldNoAnswerNotice.afterTeammateReply && this.#requestWorkOpen(agentId, threadId)) &&
           !this.#hooks.turnStopped(agentId, laneTaskId, turnId)
-        )
-          this.#showNoAnswerAfterSteps(agentId, turnId, heldNoAnswerNotice, snapshot.messages);
+        ) {
+          if (this.#conversation.isTaskThread(snapshot.threadId))
+            this.#addNoAnswerNotice(
+              turnId,
+              heldNoAnswerNotice.provider,
+              snapshot.messages,
+              heldNoAnswerNotice.unfinished?.notice,
+            );
+          else this.#showNoAnswerAfterSteps(agentId, turnId, heldNoAnswerNotice, snapshot.messages);
+        }
       }
       if (continuation && latestAssistant && isAnnouncement(latestAssistant, provider))
         this.#planContinuation.hideAnswer(agentId, laneTaskId);
