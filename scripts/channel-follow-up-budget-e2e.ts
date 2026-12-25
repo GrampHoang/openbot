@@ -56,6 +56,7 @@ interface Report {
   lateResultFile?: { beforeFollowUp: string[]; whileNextTurnWaits: string[]; afterResultDelete: string[] };
   steeredAnswers?: Record<string, { whileRunning: string[]; atTurnEnd: string[] }>;
   agentRequests?: Record<string, { waiting: string[]; returned: string[] }>;
+  memberWork?: Record<string, { interrupted: string[]; tasks: { owner: string | null; state: string }[] }>;
   passed: boolean;
   failure?: string;
 }
@@ -89,6 +90,7 @@ const database = new OpenBotDatabase(directory);
 let channels: ChannelService | null = null;
 let routingAnswer = "";
 let routingCalls = 0;
+let routingPrompt = "";
 let interrupted: string[] = [];
 let limitedAgentId: string | null = null;
 let deletedAgentId: string | null = null;
@@ -111,9 +113,10 @@ try {
   const mailbox = new MailboxStore(directory, join(directory, "shared"), database);
   const service = new ChannelService(database, mailbox, new ChannelImages(join(directory, "channel-images")), {
     agents: () => [...agents, planner].filter((item) => item.id !== deletedAgentId),
-    generate: () =>
+    generate: (_lead, prompt) =>
       Effect.sync(() => {
         routingCalls += 1;
+        routingPrompt = prompt;
         return routingAnswer;
       }),
     schedule: () => {},
@@ -336,6 +339,54 @@ try {
   assert.equal(report.cases.leadRouting.rootAssignmentCountAfter, 0, "A routed follow-up kept the count.");
   assert.deepEqual(report.cases.leadRouting.subtaskErrors, [PARENT_CHANGED, PARENT_CHANGED]);
   settle(routed.channelId);
+
+  const offeredTasks = () => JSON.parse(routingPrompt.slice(routingPrompt.lastIndexOf("\n") + 1)).tasks;
+  assert.deepEqual(
+    offeredTasks().map((task: { id: string; parentTaskId: string | null; samePerson: boolean }) => [
+      task.id,
+      task.parentTaskId,
+      task.samePerson,
+    ]),
+    [routed.root, ...routed.subtasks].map((task) => [task.id, task.parentTaskId, true]),
+    "Routing did not get the parent and the person of the open work.",
+  );
+
+  const memberWork: NonNullable<Report["memberWork"]> = {};
+  report.memberWork = memberWork;
+  for (const [name, text, joins] of [
+    ["pause", "pausar a prospecção", true],
+    ["correction", "na verdade, só os 5 primeiros leads", true],
+    ["newRequest", "Crie uma imagem para o Instagram", false],
+  ] as const) {
+    const { channelId, root, leadTurn } = await startTask(`Member work: ${name}`);
+    const work: ChannelTask = { ...root, ownerAgentId: writer.id, state: "running" };
+    service.store.update(service.store.get(channelId), {
+      tasks: [work],
+      assignments: [{ ...leadTurn, agentId: writer.id, state: "running", turnId: randomUUID() }],
+    });
+    interrupted = [];
+    routingAnswer = JSON.stringify(joins ? { taskId: root.id } : { agentIds: [reviewer.id] });
+    await send(channelId, text, null);
+    const request = service.store.messages(channelId).find((item) => item.message.text === text);
+    const tasks = await until(() => {
+      const stored = service.store.tasks(channelId);
+      const follower = stored.find((task) => task.requestMessageId === request?.id && task.ownerAgentId !== null);
+      return follower && (!joins || interrupted.length > 0) ? stored : undefined;
+    }, `the lead to route the ${name}`);
+    memberWork[name] = {
+      interrupted: [...interrupted],
+      tasks: tasks.map((task) => ({ owner: task.ownerAgentId, state: task.state })),
+    };
+    const after = tasks.find((task) => task.id === root.id);
+    assert.equal(after?.ownerAgentId, writer.id);
+    assert.deepEqual(interrupted, joins ? [writer.id] : [], `The ${name} did not leave the member's work as expected.`);
+    assert.equal(after?.sourceMessageIds.includes(request?.id ?? ""), joins);
+    assert.equal(
+      tasks.some((task) => task.ownerAgentId === reviewer.id),
+      !joins,
+    );
+    settle(channelId);
+  }
 
   const routine = await withSubtasks("Routine request", { assignmentCount: 4 });
   routingAnswer = JSON.stringify({ taskId: routine.root.id });

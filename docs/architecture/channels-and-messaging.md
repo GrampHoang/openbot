@@ -392,6 +392,11 @@ ask a question: the routing model used that outcome to answer the person as Coor
 model that still returns the old `question` outcome routes to the lead, so the coordinator posts only
 routing failures. A message that mentions a member that can take work is never idle: routing that
 returns idle gives it to the mentioned members, as a person who is named in a group chat answers.
+A message that names nobody and stops, pauses, corrects or adds to open work goes to that task (`taskId`), in any
+language, also when a member that is not the lead works on it (#7704). The running turn of the task is interrupted, its open
+subtasks pause, and its owner gets the message as a follow-up. The task itself does not stay paused. The prompt gives
+routing the parent of each open task and says if the same person asked for it (`samePerson`). A new request, a
+question about the work and an unclear message are routed as other requests.
 An existing task that routing selects keeps its instruction, and the new message is its follow-up.
 Each selected owner or existing task adds one channel message from the lead, so the selection is
 visible and the user can correct it. Deterministic selection adds no message, and a lead that selects
