@@ -95,6 +95,7 @@ let routingPrompt = "";
 let interrupted: string[] = [];
 let limitedAgentId: string | null = null;
 let steeringAgentId: string | null = null;
+let duringRouting = () => {};
 let deletedAgentId: string | null = null;
 
 const active = (assignment: ChannelAssignment) =>
@@ -119,6 +120,7 @@ try {
       Effect.sync(() => {
         routingCalls += 1;
         routingPrompt = prompt;
+        duringRouting();
         return routingAnswer;
       }),
     schedule: () => {},
@@ -325,7 +327,7 @@ try {
   settle(replySubtask.channelId);
 
   const routed = await withSubtasks("Routed follow-up", { assignmentCount: 6 });
-  routingAnswer = JSON.stringify({ taskId: routed.root.id });
+  routingAnswer = JSON.stringify({ taskId: routed.root.id, message: "correction" });
   const routedCalls = routingCalls;
   await send(routed.channelId, "Add a pricing table too.", null);
   const routedTasks = await until(() => {
@@ -399,6 +401,40 @@ try {
     settle(channelId);
   }
   steeringAgentId = null;
+
+  for (const [name, kind, rootState, stopsSteering, owner] of [
+    ["noKind", undefined, "waiting", false, writer],
+    ["stoppedRoot", "stop", "failed", false, lead],
+    ["queueModeDuringRouting", "correction", "waiting", true, writer],
+  ] as const) {
+    const refused = await withSubtasks(`Refused: ${name}`, { state: rootState });
+    const [part] = refused.subtasks;
+    assert.ok(part);
+    service.store.update(service.store.get(refused.channelId), { tasks: [{ ...part, state: "running" }] });
+    const known = new Set(service.store.tasks(refused.channelId).map((task) => task.id));
+    interrupted = [];
+    steeringAgentId = writer.id;
+    duringRouting = () => {
+      if (stopsSteering) steeringAgentId = null;
+    };
+    routingAnswer = JSON.stringify({ taskId: part.id, message: kind });
+    await send(refused.channelId, "pausar a prospecção", null);
+    const added = await until(
+      () => service.store.tasks(refused.channelId).find((task) => !known.has(task.id) && task.ownerAgentId !== null),
+      `the lead to route the refused ${name}`,
+    );
+    const kept = service.store.tasks(refused.channelId).find((task) => task.id === part.id);
+    memberWork[name] = { interrupted: [...interrupted], tasks: [{ owner: added.ownerAgentId, state: added.state }] };
+    assert.deepEqual(interrupted, [], `A refused message interrupted the member: ${name}.`);
+    assert.equal(kept?.revision, part.revision, `A refused message changed the member's work: ${name}.`);
+    assert.equal(added.ownerAgentId, owner.id, `A refused message went to the wrong agent: ${name}.`);
+    service.store.update(service.store.get(refused.channelId), {
+      tasks: service.store.tasks(refused.channelId).map((task) => ({ ...task, state: "cancelled" as const })),
+    });
+    settle(refused.channelId);
+  }
+  steeringAgentId = null;
+  duringRouting = () => {};
 
   const routine = await withSubtasks("Routine request", { assignmentCount: 4 });
   routingAnswer = JSON.stringify({ taskId: routine.root.id });

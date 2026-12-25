@@ -1903,9 +1903,9 @@ export class ChannelService {
           const person = channelResult(
             yield* Effect.result(channelSync(() => this.#requester(channelId, task, [task]))),
           );
-          const accepts = (item: ChannelTask) => {
-            if (stopped(item)) return [];
-            const steers = descendants(channelTasks, item.id).every(
+          const accepts = (item: ChannelTask, allTasks: readonly ChannelTask[]) => {
+            if (stopped(item) || stopped(allTasks.find((entry) => entry.id === item.rootTaskId))) return [];
+            const steers = descendants(allTasks, item.id).every(
               ({ state, ownerAgentId }) =>
                 state !== "running" || (ownerAgentId !== null && this.hooks.steersWhenBusy?.(ownerAgentId) === true),
             );
@@ -1919,7 +1919,7 @@ export class ChannelService {
                   parentTaskId: item.parentTaskId,
                   ownerAgentId: item.ownerAgentId && keyOf(item.ownerAgentId),
                   samePerson: person !== null && this.#requester(channelId, item, channelTasks)?.id === person.id,
-                  accepts: accepts(item),
+                  accepts: accepts(item, channelTasks),
                   state: item.state,
                   instruction: item.instruction.slice(0, ROUTING_TEXT_CHARACTERS),
                 })),
@@ -2037,12 +2037,6 @@ export class ChannelService {
             person === null ||
             agentId === null ||
             agentAccessRank(this.hooks.personAgentLevel?.(person.id, agentId) ?? "manage") >= agentAccessRank("chat");
-          if ("taskId" in decision && decision.message) {
-            const { taskId, message } = decision;
-            const named = offeredTasks.find((item) => item.id === taskId);
-            if (named && !accepts(named).includes(message))
-              decision = { agentId: (!stopped(named) && named.ownerAgentId) || lead.id };
-          }
           const continuedTaskId = "taskId" in decision && inScope === null ? decision.taskId : null;
           const openTasks =
             continuedTaskId === null
@@ -2054,9 +2048,12 @@ export class ChannelService {
             this.#wakeAgain.add(channelId);
             continue;
           }
+          const kind = "taskId" in decision ? decision.message : undefined;
+          const accepted = continuedTask ? accepts(continuedTask, openTasks) : [];
           const existing = openTasks.find(
             (item) =>
               item.id === continuedTaskId &&
+              (person === null || (kind !== undefined && accepted.includes(kind))) &&
               item.id !== task?.id &&
               !terminal(item) &&
               [item, ...descendants(openTasks, item.id)].every((entry) => usable(entry.ownerAgentId)),
@@ -2116,6 +2113,9 @@ export class ChannelService {
             channelResult(yield* Effect.result(this.interruptTasks(channelId, affected)));
             this.#wakeAgain.add(channelId);
             continue;
+          }
+          if ("taskId" in decision && person !== null && continuedTask?.ownerAgentId && accepted.length) {
+            decision = { agentId: continuedTask.ownerAgentId };
           }
           if ("taskId" in decision) {
             logger.warn("A routing answer named no open task with an owner, so the lead takes the request.", {
