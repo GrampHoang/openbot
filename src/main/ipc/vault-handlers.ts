@@ -19,12 +19,18 @@ import { VAULT_CAPABILITY, VAULT_ROUTES } from "@openbot/contracts/team-protocol
 import { VAULT_V2_CAPABILITY, VAULT_V2_ROUTES } from "@openbot/contracts/team-protocol/vault-v2";
 import { VAULT_V3_CAPABILITY, VAULT_V3_ROUTES } from "@openbot/contracts/team-protocol/vault-v3";
 import { VAULT_V4_CAPABILITY, VAULT_V4_ROUTES } from "@openbot/contracts/team-protocol/vault-v4";
-import { VAULT_V5_CAPABILITY, VAULT_V5_ROUTES } from "@openbot/contracts/team-protocol/vault-v5";
+import {
+  VAULT_V5_CAPABILITY,
+  VAULT_V5_ROUTES,
+  VAULT_V5_WIRE_ITEM_LIMIT,
+} from "@openbot/contracts/team-protocol/vault-v5";
 import { twoStepKeySecret } from "@openbot/contracts/two-step-code";
 import type { AppTranslate } from "@openbot/i18n";
 import { sourceText } from "@openbot/i18n/source";
 import { registerSecretValue, registerSecretValues } from "@openbot/logging";
+import { parseLoginCsv } from "@openbot/team-client/vault-csv";
 import { importVaultCsvParts, VAULT_CSV_FILE_LIMIT, vaultCsvParts } from "@openbot/team-client/vault-csv-parts";
+import { vaultImportFits } from "@openbot/team-client/vault-import-fit";
 import { userErrorMessage } from "@openbot/user-errors";
 import type { Effect } from "effect";
 import { type BrowserWindow, clipboard, dialog, type OpenDialogOptions } from "electron";
@@ -32,7 +38,6 @@ import { runCauseEffect } from "../../backend/effect-boundary";
 import type { ResponseDecoder } from "../remote-host-decoding";
 import type { RemoteRequestInit } from "../remote-server-client";
 import type { RemoteWorkflowError } from "../remote-service-effects";
-import { parseLoginCsv } from "../vault-csv";
 import { decodeVaultSaveInput, decodeVaultSecretRequest } from "../vault-inputs";
 import type { VaultService } from "../vault-service";
 import { handler, type IpcGroupHandlers, payloadHandler } from "./define-ipc-group";
@@ -131,6 +136,11 @@ export function vaultIpcHandlers({
     if (split.kind === "invalid") throw new Error(sourceText("error.vault.csvInvalid"));
     if (split.kind === "rowTooLarge")
       throw new Error(sourceText("error.vault.csvRowTooLarge", { size: String(VAULT_IMPORT_CSV_LIMIT / 1024) }));
+    if (split.parts.length > 1) {
+      const { items } = await post(serverId, "list", hostState(serverId));
+      if (!vaultImportFits(items, logins))
+        throw new Error(sourceText("error.vault.csvListTooLarge", { limit: String(VAULT_V5_WIRE_ITEM_LIMIT) }));
+    }
     const { imported, skipped } = await importVaultCsvParts(
       split.parts,
       (part) =>

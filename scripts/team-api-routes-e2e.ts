@@ -44,6 +44,7 @@ import {
   agentMemoryAppAccountId,
   agentMemoryAppConfig,
   agentMemoryAppServerId,
+  decodeHostVaultState,
   isValidMemoryAppUrl,
   type BitwardenConnectorStatus,
   type CentralAuthUser,
@@ -966,6 +967,7 @@ import { VAULT_V2_CAPABILITY, VAULT_V2_ROUTES } from "@openbot/contracts/team-pr
 import { VAULT_V3_CAPABILITY, VAULT_V3_ROUTES } from "@openbot/contracts/team-protocol/vault-v3";
 import { VAULT_V4_CAPABILITY, VAULT_V4_ROUTES } from "@openbot/contracts/team-protocol/vault-v4";
 import { VAULT_V5_CAPABILITY, VAULT_V5_ROUTES } from "@openbot/contracts/team-protocol/vault-v5";
+import { TEAM_PROTOCOL_V2_MAX_JSON_FRAME_BYTES } from "@openbot/contracts/team-protocol/webrtc-framing";
 import {
   VOICE_AGENT_PREPARE_CAPABILITY,
   VOICE_AGENT_PREPARE_ROUTE,
@@ -1046,7 +1048,9 @@ import { planLimitRows } from "@openbot/team-client/plan-limits";
 import { buildRoutineCalendar } from "@openbot/team-client/routine-calendar";
 import { RoutineInputError } from "@openbot/team-client/routine-schedule";
 import { updateCustomProvider } from "@openbot/team-client/team-admin-requests";
+import { parseLoginCsv } from "@openbot/team-client/vault-csv";
 import { importVaultCsvParts, vaultCsvParts } from "@openbot/team-client/vault-csv-parts";
+import { vaultImportFits } from "@openbot/team-client/vault-import-fit";
 import { Deferred, Effect } from "effect";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { AgentSettingsRefused } from "../src/backend/agent/agent-settings-refused";
@@ -24064,6 +24068,52 @@ try {
         blankLead.parts.length > 1 &&
         blankLead.parts.every((part) => part.startsWith("type,name,url,") && part.length <= VAULT_IMPORT_CSV_LIMIT),
       blankLead.kind === "parts" ? blankLead.parts.map((part) => part.slice(0, 20)) : blankLead.kind,
+    );
+    const listed = async () => {
+      const reply = await call("POST", VAULT_V5_ROUTES.list, {
+        token: adaToken,
+        json: {},
+        capabilities: [VAULT_V5_CAPABILITY],
+      });
+      return { reply, items: decodeHostVaultState(reply.body, true, true).items };
+    };
+    const exported = (tag: string, count: number, noteLength: number) =>
+      [
+        "url,username,password,notes",
+        ...Array.from(
+          { length: count },
+          (_, row) =>
+            `https://${tag}-${row}.example.com/login,user${row},${csvPassword}-${row},${"n".repeat(noteLength)}`,
+        ),
+      ].join("\n");
+    const saved = await listed();
+    const nearLimitCsv = exported("near", 1_900, 250);
+    const fits = (items: typeof saved.items, csv: string) => vaultImportFits(items, parseLoginCsv(csv).logins);
+    check(
+      "an import that the Vault list cannot show is refused before any part is sent: more than 5,000 items, or notes that make the list too large to send; the same file again always fits",
+      !fits(saved.items, exported("many", 2_500, 0)) &&
+        !fits(saved.items, exported("notes", 1_000, 2_000)) &&
+        !fits([], exported("long", 4_000, 400)) &&
+        fits(saved.items, largeCsv) &&
+        fits(saved.items, nearLimitCsv),
+      saved.items.length,
+    );
+    const nearSplit = vaultCsvParts(nearLimitCsv, VAULT_IMPORT_CSV_LIMIT);
+    const nearSent = await importVaultCsvParts(
+      nearSplit.kind === "parts" ? nearSplit.parts : [],
+      async (part) => counts((await importCall(adaToken, { csv: part })).body),
+      (_count, cause) => cause,
+    );
+    const full = await listed();
+    check(
+      "after the largest import that fits, the list still shows every item, fits one WebRTC frame, and the same file can be imported again",
+      isDeepStrictEqual(nearSent, { imported: 1_900, skipped: 0 }) &&
+        full.reply.status === 200 &&
+        full.items.length === saved.items.length + 1_900 &&
+        full.items.length === vault.state().items.length &&
+        Buffer.byteLength(full.reply.text) < TEAM_PROTOCOL_V2_MAX_JSON_FRAME_BYTES &&
+        fits(full.items, nearLimitCsv),
+      { sent: nearSent, items: full.items.length, bytes: Buffer.byteLength(full.reply.text) },
     );
     const oneHugeRow = `url,username,password,notes\nhttps://big.example.com,ada,${csvPassword},"${"x".repeat(VAULT_IMPORT_CSV_LIMIT)}"\n`;
     check(

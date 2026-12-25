@@ -19,6 +19,8 @@ export const messages = {
   "error.vault.csvTooLarge": "该 CSV 文件太大。",
   "error.vault.csvRowTooLarge":
     "CSV 文件中有一个条目大于 {size} KB。请删除其备注，或从文件中删除该条目，然后重新导入该文件。",
+  "error.vault.csvListTooLarge":
+    "此文件中的登录凭据过多，超出了此服务器保险库的容量，因此未导入任何内容。保险库最多可显示服务器上的 {limit} 个条目；如果条目备注较长，可显示的条目会更少。请导入登录凭据更少或备注更短的文件。",
   "error.vault.csvPartlyImported": {
     one: "{reason} 出现此错误前，保险库已导入 {count} 项登录凭据。请重新导入该文件以添加其余登录凭据。保险库会跳过已有的登录凭据。",
     other:

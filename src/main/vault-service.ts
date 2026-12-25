@@ -28,18 +28,19 @@ import {
   twoStepKeySecret,
   twoStepRemainingMs,
 } from "@openbot/contracts/two-step-code";
-import { vaultPrimaryWebsite, vaultWebsiteAddresses as websiteAddresses } from "@openbot/contracts/vault-website";
+import {
+  vaultAddressListKey,
+  vaultPrimaryWebsite,
+  vaultWebAddressList,
+  vaultWebsiteAddresses as websiteAddresses,
+  websiteUrl,
+} from "@openbot/contracts/vault-website";
 import type { AppTextKey } from "@openbot/i18n";
 import { sourceText } from "@openbot/i18n/source";
 import { createOpenBotLogger, replaceSecretValueGroup } from "@openbot/logging";
+import { parseLoginCsv } from "@openbot/team-client/vault-csv";
 import { Effect, Semaphore } from "effect";
-import {
-  isWebProtocol,
-  type PasswordVault,
-  PasswordVaultError,
-  websiteMatchesOrigin,
-  websiteUrl,
-} from "../backend/password-vault";
+import { type PasswordVault, PasswordVaultError, websiteMatchesOrigin } from "../backend/password-vault";
 import type {
   VaultAgent,
   VaultAgentApiKey,
@@ -52,7 +53,6 @@ import type {
   VaultItems,
   VaultTypedLogin,
 } from "../backend/vault-items";
-import { parseLoginCsv } from "./vault-csv";
 import { decodeVaultSaveInput, vaultWebsite } from "./vault-inputs";
 import type { StoredApiKey, StoredCard, StoredContact, StoredLogin, VaultRecord, VaultStore } from "./vault-store";
 
@@ -92,28 +92,8 @@ function makeCode(key: TwoStepKey, at: number): Effect.Effect<string, PasswordVa
   return Effect.tryPromise({ try: () => twoStepCode(key, at), catch: (cause) => new PasswordVaultError({ cause }) });
 }
 
-function isWebAddress(address: string): boolean {
-  const url = websiteUrl(address);
-  return url !== null && isWebProtocol(url);
-}
-
-function webAddressList(website: string): string {
-  return websiteAddresses(website).filter(isWebAddress).join(",");
-}
-
-function addressListKey(website: string): string {
-  const addresses = websiteAddresses(website);
-  const web = addresses.filter(isWebAddress);
-  return (web.length > 0 ? web : addresses)
-    .map((address) => {
-      const url = websiteUrl(address);
-      return url ? `${url.protocol}//${url.hostname}` : address;
-    })
-    .join(",");
-}
-
 function loginKey(website: string, username: string, password: string): string {
-  return JSON.stringify([addressListKey(website), username, password]);
+  return JSON.stringify([vaultAddressListKey(website), username, password]);
 }
 
 function loginMatchesOrigin(website: string, origin: string, schemeOf?: string): boolean {
@@ -503,7 +483,7 @@ export class VaultService {
       imported = 0;
       skipped = parsed.otherRows;
       for (const row of parsed.logins) {
-        const website = vaultWebsite(webAddressList(row.website));
+        const website = vaultWebsite(vaultWebAddressList(row.website));
         const valid =
           website !== null &&
           row.password.trim().length > 0 &&

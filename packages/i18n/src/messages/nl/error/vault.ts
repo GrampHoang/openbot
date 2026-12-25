@@ -20,6 +20,8 @@ export const messages = {
   "error.vault.csvTooLarge": "Het CSV-bestand is te groot.",
   "error.vault.csvRowTooLarge":
     "Eén item in het CSV-bestand is groter dan {size} KB. Verwijder de notities ervan, of verwijder het item uit het bestand, en importeer het bestand dan opnieuw.",
+  "error.vault.csvListTooLarge":
+    "Dit bestand bevat te veel logins voor de Kluis van deze server, dus er is niets geïmporteerd. De Kluis kan {limit} items van een server tonen, en minder als items lange notities hebben. Importeer een bestand met minder logins of kortere notities.",
   "error.vault.csvPartlyImported": {
     one: "{reason} De Kluis heeft vóór deze fout {count} login geïmporteerd. Importeer het bestand opnieuw om de andere logins toe te voegen. De Kluis slaat de logins over die er al in staan.",
     other:

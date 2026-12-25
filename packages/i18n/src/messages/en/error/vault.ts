@@ -25,6 +25,8 @@ export const messages = defineMessages("error.vault", {
   "error.vault.csvTooLarge": "The CSV file is too large.",
   "error.vault.csvRowTooLarge":
     "One item in the CSV file is larger than {size} KB. Delete its notes, or delete the item from the file, then import the file again.",
+  "error.vault.csvListTooLarge":
+    "This file has too many logins for the Vault of this server, so nothing was imported. The Vault can show {limit} items from a server, and fewer when items have long notes. Import a file with fewer logins or shorter notes.",
   "error.vault.csvPartlyImported": {
     one: "{reason} The Vault imported {count} login before this error. Import the file again to add the other logins. The Vault skips the logins that it has already.",
     other:
