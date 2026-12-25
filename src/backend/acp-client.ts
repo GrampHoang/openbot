@@ -54,6 +54,7 @@ import {
   currentModelFromSessionSetup,
   listedEffort,
   modelsFromSessionSetup,
+  sessionListsModel,
 } from "./acp-configuration";
 import { AcpConnection, type AcpConnectionOptions, type AcpFailureContext } from "./acp-connection";
 import {
@@ -128,6 +129,7 @@ import {
   AgentProcessExitError,
   type AgentProvider,
   type DiagnosticOrigin,
+  ProviderModelNotOfferedError,
   ProviderSessionBusyError,
   ProviderSessionOpenTimedOutError,
   ProviderSignInUnreachableError,
@@ -2524,6 +2526,33 @@ export class AcpAgentClient extends EventEmitter<ClientEvents> {
     );
   }
 
+  #mayListModelAgain(thread: AcpThread, params: unknown, cause: unknown): boolean {
+    const model = this.#requestedModel(params);
+    return (
+      model !== null &&
+      cause instanceof ProviderModelNotOfferedError &&
+      !this.#flavor.modelNotOffered &&
+      (this.#supportsSessionResume || this.#loadsSessions) &&
+      this.#models.some((listed) => listed.id === model) &&
+      !sessionListsModel(thread.configOptions, model) &&
+      !this.backgroundWorkThreads().includes(thread.id)
+    );
+  }
+
+  readonly #reopenForModels = Effect.fn("AcpAgentClient.reopenForModels")(function* (
+    this: AcpAgentClient,
+    thread: AcpThread,
+  ): Effect.fn.Return<AcpThread | null> {
+    thread.needsResume = true;
+    const reopened = yield* Effect.result(this.#reopenThread(thread));
+    if (Result.isSuccess(reopened)) return this.#threads.get(thread.id) ?? null;
+    logger.warn("OpenBot could not open a session again to read its models.", {
+      provider: this.provider,
+      reason: this.#redact(failureText(reopened.failure.cause)),
+    });
+    return null;
+  });
+
   #reopenThread(thread: AcpThread): Effect.Effect<{ thread: { id: string } }, ProviderClientOperationError> {
     return this.#startThread(
       {
@@ -3811,7 +3840,15 @@ export class AcpAgentClient extends EventEmitter<ClientEvents> {
       thread = yield* providerSync(() => this.#requireThread(threadId));
     }
     if (thread.activeTurn) return yield* providerFailure(this.#turnActiveError(thread.activeTurn));
-    yield* this.#applyTurnSettings(thread, params, true).pipe(Effect.mapError(this.#sessionSetupFailure));
+    const applied = yield* Effect.result(this.#applyTurnSettings(thread, params, true));
+    if (Result.isFailure(applied)) {
+      const reopened = this.#mayListModelAgain(thread, params, applied.failure.cause)
+        ? yield* this.#reopenForModels(thread)
+        : null;
+      if (!reopened) return yield* this.#sessionSetupFailure(applied.failure);
+      thread = reopened;
+      yield* this.#applyTurnSettings(thread, params, true).pipe(Effect.mapError(this.#sessionSetupFailure));
+    }
     this.#publishSessionSettings(thread);
     const turnId = decodeRequestedTurnId(params) ?? randomUUID();
     const blocks = yield* promptBlocksEffect(params, this.#promptMedia(thread.currentModelId));

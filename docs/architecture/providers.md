@@ -1478,6 +1478,19 @@ model that its session lists: the model change gets -32602 `Unknown model ID: <i
 flavor sets `listedModelRefused` to match only that error, so the refusal also becomes
 `ProviderModelNotOfferedError`, and the agent moves to its next backup model (#20373).
 
+`UsageLimitGate.notOffered` holds the refused model of that provider account for 10 minutes after the
+first refusal. After two refusals in a row, the hold has no end, and the agents on the model move to
+another one with the note `status.agent.modelSwitchedForRemovedModel` (#27374). The time alone is no
+proof that the provider offers the model again: with a hold that ended, the agent went back each hour,
+and with no ready backup, one message failed each time (#39194). These end the hold: a confirmed list
+without the model (`releaseUnlisted`), so the agent goes back when a later list has it again, a
+completed turn on the model, a new sign-in, or a restart of OpenBot. A person can still select the
+model. The list right after a provider start can be partial, so it does not end the hold, and
+neither does the list of an added account until its running agent listed its models.
+An open session keeps the model list of its start. When only that list misses the model, the ACP client
+opens the session again one time and checks again before it refuses (`#mayListModelAgain`), except
+while the session has background work.
+
 The refusal is not final while OpenCode still loads the plugins of the agent's folder. OpenCode adds
 custom providers after its plugins. It waits up to 5 s for them on each request, then answers with the
 same -32602, although it lists the model a moment later (#35690, OpenCode 2.6.6). A loaded OpenCode

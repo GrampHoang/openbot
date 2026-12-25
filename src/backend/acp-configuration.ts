@@ -1005,6 +1005,10 @@ function selectValues(option: Extract<SessionConfigOption, { type: "select" }>) 
   return option.options.flatMap((entry) => ("options" in entry ? entry.options : [entry]));
 }
 
+export function sessionListsModel(options: readonly SessionConfigOption[], model: string): boolean {
+  return options.some((option) => option.category === "model" && listsValue(options, option.id, model));
+}
+
 function listsValue(options: readonly SessionConfigOption[], configId: string, value: string): boolean {
   const option = options.find((candidate) => candidate.id === configId);
   return option?.type === "select" && selectValues(option).some((entry) => entry.value === value);
