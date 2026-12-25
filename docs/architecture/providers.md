@@ -1479,8 +1479,10 @@ flavor sets `listedModelRefused` to match only that error, so the refusal also b
 `ProviderModelNotOfferedError`, and the agent moves to its next backup model (#20373).
 
 `UsageLimitGate.notOffered` holds the refused model of that provider account for 10 minutes after the
-first refusal. After two refusals in a row, the hold has no end, and the agents on the model move to
-another one with the note `status.agent.modelSwitchedForRemovedModel` (#27374). The time alone is no
+first refusal. After two refusals in a row, the agents on the model move to another one with the note
+`status.agent.modelSwitchedForRemovedModel` (#27374). A second refusal that comes after the first hold
+ended starts a hold with no end. Refusals during the first hold, for example of two agents that start
+together, keep the 10 minutes. The time alone is no
 proof that the provider offers the model again: with a hold that ended, the agent went back each hour,
 and with no ready backup, one message failed each time (#39194). These end the hold: a confirmed list
 without the model (`releaseUnlisted`), so the agent goes back when a later list has it again, a

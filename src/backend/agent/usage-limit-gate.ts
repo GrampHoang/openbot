@@ -532,18 +532,20 @@ export class UsageLimitGate {
     const { provider, accountId } = run ?? runAccountOf(agent);
     const limit = { provider, accountId, model: model ?? agent.model };
     const key = limitKey(provider, accountId, limit.model);
+    const previous = this.#failures.get(key);
+    const inTimedHold =
+      previous?.notOffered === true && previous.endsAt > Date.now() && Number.isFinite(previous.endsAt);
     this.failed(agentId, model, null, false, false, true, reason, false, false, run);
     const failure = this.#failures.get(key);
     if (!failure) return;
     this.#refusalsInRow.set(key, (this.#refusalsInRow.get(key) ?? 0) + 1);
-    if (this.offersNoMore(limit)) {
-      this.#hooks.offeredNoMore(limit);
-      return;
+    const removed = this.offersNoMore(limit);
+    if (!failure.unlicensed && (!removed || inTimedHold)) {
+      clearTimeout(failure.timer);
+      failure.endsAt = Date.now() + PROVIDER_FAILURE_HOLD_MS;
+      failure.timer = this.#armFailure(key, failure.endsAt);
     }
-    if (failure.unlicensed) return;
-    clearTimeout(failure.timer);
-    failure.endsAt = Date.now() + PROVIDER_FAILURE_HOLD_MS;
-    failure.timer = this.#armFailure(key, failure.endsAt);
+    if (removed) this.#hooks.offeredNoMore(limit);
   }
 
   readonly releaseUnlisted = Effect.fn("UsageLimitGate.releaseUnlisted")(function* (

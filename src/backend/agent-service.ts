@@ -1855,12 +1855,15 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
         afterIdleCheck: () => this.#deleteReleasedFolders(),
         captureConfigRevision: () => this.#endpoints.committedRevision(),
         endpointsPending: (harness) => this.#endpoints.pending(harness),
-        onModelsRelisted: (provider, configRevision) => {
-          this.#noteListedAfterStart(this.#providers.currentClient(provider));
-          if (isCustomProviderHarness(provider)) this.#endpoints.clearReleased(provider, configRevision);
-          this.#returnToListedModels(provider);
-          this.#retryHeldMoves();
-        },
+        onModelsRelisted: (provider, configRevision) =>
+          Effect.gen({ self: this }, function* () {
+            const listConfirmed = !this.#listPendingAtStart(provider);
+            this.#noteListedAfterStart(this.#providers.currentClient(provider));
+            if (isCustomProviderHarness(provider)) this.#endpoints.clearReleased(provider, configRevision);
+            if (listConfirmed) yield* this.#releaseUnlistedModels(provider);
+            this.#returnToListedModels(provider);
+            this.#retryHeldMoves();
+          }),
         onModelsReread: (provider) =>
           Effect.gen({ self: this }, function* () {
             if (this.#listPendingAtStart(provider)) return;

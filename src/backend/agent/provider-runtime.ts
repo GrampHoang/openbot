@@ -458,7 +458,7 @@ export interface ProviderHooks {
   releasePersonWaits?(provider: AgentProvider): void;
   endDroppedTurns?(provider: AgentProvider): Effect.Effect<void>;
   onProviderActivated(provider: AgentProvider, configRevision: number): Effect.Effect<void, ProviderOperationFailed>;
-  onModelsRelisted?(provider: AgentProvider, configRevision: number): void;
+  onModelsRelisted?(provider: AgentProvider, configRevision: number): Effect.Effect<void>;
   onModelsReread?(provider: AgentProvider): Effect.Effect<void>;
   onAccountModelsListed?(provider: AgentProvider, accountId: string): Effect.Effect<void>;
   onAccountSignedIn?(provider: AgentProvider, accountId: string): Effect.Effect<void>;
@@ -2102,7 +2102,7 @@ export class ProviderRuntime implements ProviderPort {
     if (isDeepStrictEqual(previous, result.success.models)) return;
     this.#modelCatalog.replaceProviderModels(provider, result.success.models);
     this.#setStatus({});
-    this.#hooks.onModelsRelisted?.(provider, revision);
+    yield* this.#hooks.onModelsRelisted?.(provider, revision) ?? Effect.void;
   });
 
   #markSignInFilesSeen(provider: AgentProvider): void {
@@ -6063,7 +6063,7 @@ export class ProviderRuntime implements ProviderPort {
     if (lastError && lastError.serial <= errorSerialAtStart) this.#lastErrors.delete(provider);
     this.#setStatus({});
     const client = this.#clients.get(provider);
-    if (client) this.#hooks.onModelsRelisted?.(provider, this.configRevision(client));
+    if (client) yield* this.#hooks.onModelsRelisted?.(provider, this.configRevision(client)) ?? Effect.void;
     return true;
   });
 
