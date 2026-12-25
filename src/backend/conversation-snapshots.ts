@@ -492,6 +492,7 @@ const CLAUDE_TASK_HEADER = "[SYSTEM NOTIFICATION - NOT USER INPUT]";
 const CLAUDE_TASK_FRAME =
   /^This is an automated background-task event, NOT a message from the user\.[^\r\n]*\r?\nDo NOT interpret [^\r\n]+\r?\n(?:No human input|The notification brings no human input)[^\r\n]*\r?\n/;
 const CLAUDE_TASK_END = "</task-notification>";
+const CLAUDE_TASK_TRAILER = /^(?:Read the output file to retrieve the result|Full transcript available at): [^\r\n<]+/;
 
 export function isClaudeLostBackgroundWork(text: string): boolean {
   return text.startsWith(`<${LOST_BACKGROUND_WORK_TAG}>`);
@@ -522,7 +523,7 @@ export function isClaudeTaskNotification(text: string): boolean {
     notice = notice
       .slice(end + CLAUDE_TASK_END.length)
       .trimStart()
-      .replace(/^Read the output file to retrieve the result: [^\r\n<]+/, "")
+      .replace(CLAUDE_TASK_TRAILER, "")
       .trimStart();
     if (inReminder && notice.startsWith("</system-reminder>")) {
       inReminder = false;
