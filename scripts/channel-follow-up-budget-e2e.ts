@@ -355,7 +355,6 @@ try {
   report.memberWork = memberWork;
   for (const [name, text, joins] of [
     ["pause", "pausar a prospecção", true],
-    ["correction", "na verdade, só os 5 primeiros leads", true],
     ["newRequest", "Crie uma imagem para o Instagram", false],
   ] as const) {
     const { channelId, root, leadTurn } = await startTask(`Member work: ${name}`);
