@@ -4871,6 +4871,46 @@ async function run() {
   }
   clockOffset = 0;
 
+  await step("restart: the end of an owner's group request changes the reaction on that message (#7941)", async () => {
+    const request = message({
+      chat: OWNER_GROUP,
+      fromMe: true,
+      text: `@${OWNER} add the hours`,
+      mentions: [OWNER_JID],
+    });
+    const requestId = request.key.id ?? "";
+    await boot(async ({ agents, messaging, runtime }) => {
+      await until(() => connection(messaging)?.state === "connected", "the connection for the owner's request");
+      const handle = runtime.get(credentials.get(connectionId(agents))?.storeId ?? "");
+      assert.ok(handle);
+      await runCauseEffect(messaging.addWhatsAppSender(OWNER, { id: OWNER_GROUP, kind: "group", name: "Only me" }));
+      phone.current().receive([request]);
+      await until(() => {
+        const sent = phone.sent.find(({ content }) => "react" in content && content.react.key?.id === requestId);
+        return sent && handle.store.hasOutbound(sent.id);
+      }, "WhatsApp to confirm the received reaction");
+    });
+    const from = phone.sent.length;
+    return boot(async ({ agents, messaging }) => {
+      await until(() => connection(messaging)?.state === "connected", "the connection after the restart");
+      const link = agents.messaging.store.linkByKey(connectionId(agents), OWNER_GROUP, requestId);
+      assert.ok(link, "The owner's request has no conversation after the restart.");
+      await runCauseEffect(agents.messaging.stop(link.linkId, OWNER));
+      const removed = await until(
+        () =>
+          phone.sent
+            .slice(from)
+            .flatMap(({ content }) =>
+              "react" in content && content.react.key?.id === requestId ? [content.react.key] : [],
+            )[0],
+        "the removed reaction after the restart",
+      );
+      assert.equal(removed.fromMe, true, "The reaction names another author than the linked number.");
+      await runCauseEffect(messaging.removeWhatsAppSender(OWNER, OWNER_GROUP));
+      return { fromMe: removed.fromMe };
+    });
+  });
+
   const crash = await (async () => {
     const store = openConnectionStore();
     const done = message({ chat: `${LID_FRIEND}@s.whatsapp.net`, text: "status?", id: lidDirectId });

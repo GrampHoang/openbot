@@ -183,6 +183,7 @@ export class WhatsAppTransport implements MessagingTransport {
         chatJid: event.chatJid,
         threadKey: event.message.threadKey,
         ...(message.key.participant ? { participant: message.key.participant } : {}),
+        ...(message.key.fromMe ? { fromMe: true } : {}),
       });
     if (live) this.#queue(event.message, dedupKey);
     else this.#hand(event.message, dedupKey);

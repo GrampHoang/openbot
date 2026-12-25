@@ -246,12 +246,13 @@ class WhatsAppAdapter implements MessagingAdapter {
     on: boolean,
   ) {
     const facts = this.#handle.chats.keyOf(messageId);
-    const saved = !facts && isJidGroup(target.platformChannelId) ? this.#handle.store.getPost(messageId) : null;
-    const participant = facts?.participant ?? (saved?.chatJid === target.platformChannelId ? saved.participant : null);
+    const post = !facts && isJidGroup(target.platformChannelId) ? this.#handle.store.getPost(messageId) : null;
+    const saved = post?.chatJid === target.platformChannelId ? post : null;
+    const participant = facts?.participant ?? saved?.participant;
     const key: WAMessageKey = {
       remoteJid: target.platformChannelId,
       id: messageId,
-      fromMe: facts?.fromMe ?? false,
+      fromMe: facts?.fromMe ?? saved?.fromMe ?? false,
       ...(participant ? { participant } : {}),
     };
     yield* this.#session().send(target.platformChannelId, { react: { text: on ? REACTIONS[reaction] : "", key } });
