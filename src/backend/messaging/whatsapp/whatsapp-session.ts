@@ -32,6 +32,7 @@ import {
   WhatsAppFailureSend,
   WhatsAppNoDeviceList,
   WhatsAppPostNeedsConfirmation,
+  WhatsAppPostNotSent,
   WhatsAppPostUnconfirmed,
   WhatsAppRefusedError,
 } from "../messaging-types";
@@ -642,11 +643,13 @@ export class WhatsAppSession {
     let messageId = options?.messageId;
     const deadline = this.#now() + SEND_DEADLINE_MS;
     for (let attempt = 1; ; attempt += 1) {
+      const stopped = (code: string) => (attempt > 1 ? new Error(code) : new WhatsAppPostNotSent(code));
       const socket = await this.#openSocket(deadline);
+      if (!socket) throw stopped("not_connected");
       const address = this.#postChat(content) ?? (await this.#address(socket, jid));
       const gap = CHAT_PACING_MS * (1 + Math.random() / 2) - (this.#now() - (this.#lastSend.get(jid) ?? 0));
       if (gap > 0) await new Promise((resume) => setTimeout(resume, gap));
-      if (this.#readOnly(jid)) throw new Error("place_read_only");
+      if (this.#readOnly(jid)) throw stopped("place_read_only");
       if (canSendFailure && ("text" in content || ("react" in content && content.react.text)) && !canSendFailure())
         throw new Error("failure_destination_changed");
       messageId ??=
@@ -736,11 +739,11 @@ export class WhatsAppSession {
     };
   }
 
-  async #openSocket(deadline: number): Promise<WhatsAppSocket> {
+  async #openSocket(deadline: number): Promise<WhatsAppSocket | null> {
     for (;;) {
       const socket = this.socket();
       if (socket) return socket;
-      if (!this.#started || this.#now() >= deadline) throw new Error("not_connected");
+      if (!this.#started || this.#now() >= deadline) return null;
       await new Promise<void>((resume) => {
         const wake = () => {
           clearTimeout(timer);

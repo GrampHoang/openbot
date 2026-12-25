@@ -112,6 +112,7 @@ import {
   WhatsAppPostNotSent,
   WhatsAppPostUnconfirmed,
   WhatsAppRefusedError,
+  WhatsAppSentIds,
 } from "./messaging-types";
 import type { SavedMessagingFiles } from "./saved-files";
 import { type SlackAppPort, SlackConnect, type SlackConnectFailed } from "./slack/slack-connect";
@@ -2181,15 +2182,21 @@ export class MessagingService {
       logUploadSkips(uploaded.skipReasons);
       const reasons = skippedReasons(uploaded.skipReasons);
       const sentFiles = sentFileNames(files, uploaded.skipped);
-      if (!sentFiles.length)
+      if (!sentFiles.length) {
+        const [failure] = uploaded.failures ?? [];
+        if (failure && !reasons.skippedReasons) this.#warn(failure.cause, "A messaging post was not sent.");
+        const kind = filesFailure(files, uploaded.failures);
         return {
           error: reasons.skippedReasons
             ? `No file was sent. ${Object.entries(reasons.skippedReasons)
                 .map(([name, text]) => `${name}: ${text}`)
                 .join(" ")}`
-            : "No file was sent: a file can be empty, too large for the platform or not readable, or its send failed on the way. A file can be in the place already. Do not post it again only because of this error.",
-          failure: "unknown" as const,
+            : failure && kind !== "unknown"
+              ? refusal(failure)
+              : "No file was sent: a file can be empty, too large for the platform or not readable, or its send failed on the way. A file can be in the place already. Do not post it again only because of this error.",
+          failure: kind,
         };
+      }
       if (uploaded.firstId) live.adapter.rememberPost?.(target, uploaded.firstId, `Files: ${sentFiles.join(", ")}`);
       return {
         posted: true as const,
@@ -2244,11 +2251,14 @@ export class MessagingService {
           ),
         )
       : Effect.succeed({ skipped: [], reasons: {} });
+    const sentIds = (yield* WhatsAppSentIds) ?? [];
+    const sentBefore = sentIds.length;
     const posted = yield* (
       postEmbeds && embeds.length
         ? postEmbeds.call(live.adapter, target, text, embeds.map(redactEmbed))
         : live.adapter.postAnswer(target, text, null)
     ).pipe(
+      Effect.provideService(WhatsAppSentIds, sentIds),
       Effect.map((messageId) => ({
         posted: true as const,
         messageId,
@@ -2260,11 +2270,7 @@ export class MessagingService {
         this.#warn(failure.cause, "A messaging post was not sent.");
         if (!(failure.cause instanceof WhatsAppPostUnconfirmed)) {
           const kind =
-            failure.cause instanceof WhatsAppNoDeviceList
-              ? "not-running"
-              : telegramKnownRefusal(failure)
-                ? "refused"
-                : postFailure(failure);
+            sentIds.length > sentBefore ? "unknown" : telegramKnownRefusal(failure) ? "refused" : postFailure(failure);
           return Effect.succeed({ error: kind === "unknown" ? error : refusal(failure), failure: kind });
         }
         return uploadFiles.pipe(
@@ -3367,10 +3373,22 @@ function discordForbidden(permissions: string): string {
   return `Discord refused OpenBot in this place. First check the place id with openbot.messaging_list_places: Discord also refuses an id that is not a channel of this server. When the id is correct, OpenBot does not have a permission that it needs in this place. ${discordAccessSteps(permissions)}`;
 }
 
-function postFailure(failure: MessagingAdapterError): "not-running" | "refused" | "unknown" {
+type UnpostedKind = "not-running" | "refused" | "unknown";
+
+function postFailure(failure: MessagingAdapterError): UnpostedKind {
   const cause = failure.cause;
+  if (cause instanceof WhatsAppNoDeviceList) return "not-running";
+  if (cause instanceof WhatsAppRefusedError) return "refused";
   if (!(cause instanceof WhatsAppPostNotSent)) return "unknown";
-  return cause.code === "not_linked" ? "not-running" : "refused";
+  return cause.code === "not_linked" || cause.code === "not_connected" ? "not-running" : "refused";
+}
+
+function filesFailure(
+  files: readonly MessagingAnswerFile[],
+  failures: readonly MessagingAdapterError[] = [],
+): UnpostedKind {
+  const kinds = failures.map(postFailure);
+  return kinds.length < files.length || kinds.includes("unknown") ? "unknown" : (kinds[0] ?? "unknown");
 }
 
 function refusal(failure: MessagingAdapterError, discordPermissions = DISCORD_POST_PERMISSIONS): string {

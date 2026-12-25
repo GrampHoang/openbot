@@ -39,6 +39,7 @@ import {
   WhatsAppNoDeviceList,
   WhatsAppPostNotSent,
   WhatsAppPostUnconfirmed,
+  WhatsAppPostWaitsForConnection,
   WhatsAppRefusedError,
   WhatsAppSentIds,
 } from "../messaging-types";
@@ -320,6 +321,7 @@ class WhatsAppAdapter implements MessagingAdapter {
     yield* this.#checkPlace(target.platformChannelId);
     const skipped: string[] = [];
     const skipReasons: SkippedUpload[] = [];
+    const failures: MessagingAdapterError[] = [];
     let firstId: string | null = null;
     for (const file of files) {
       const sent = yield* Effect.result(
@@ -332,10 +334,11 @@ class WhatsAppAdapter implements MessagingAdapter {
         }),
       );
       if (Result.isFailure(sent) || !sent.success) skipped.push(file.name);
+      if (Result.isFailure(sent)) failures.push(sent.failure);
       if (Result.isFailure(sent) && sent.failure.cause instanceof WhatsAppNoDeviceList)
         skipReasons.push({ name: file.name, skip: { reason: "no_device_list" } });
     }
-    return { skipped, firstId, skipReasons };
+    return { skipped, firstId, skipReasons, failures };
   });
 
   readonly postFileWithText = Effect.fnUntraced(function* (
@@ -580,6 +583,12 @@ class WhatsAppAdapter implements MessagingAdapter {
         const contact = user !== null && user !== identity?.number && chatJid.endsWith("@s.whatsapp.net");
         return contact ? this.#checkAccount(user) : Effect.void;
       }),
+      Effect.andThen(WhatsAppPostWaitsForConnection),
+      Effect.flatMap((waits) =>
+        waits || this.#session().socket()
+          ? Effect.void
+          : Effect.fail(new MessagingAdapterError({ cause: new Error("not_connected") })),
+      ),
       Effect.mapError((failure) =>
         failure.cause instanceof Error
           ? new MessagingAdapterError({ cause: new WhatsAppPostNotSent(failure.cause.message) })

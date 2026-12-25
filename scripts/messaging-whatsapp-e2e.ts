@@ -128,6 +128,7 @@ const HANDOFF_CLAIM_RULE = "unless you post it to them with openbot.messaging_po
 const NO_OWNER_CHECK_RULE = "OpenBot cannot confirm that a person in this chat is the OpenBot user";
 const DAY_MS = 24 * 60 * 60_000;
 let clockOffset = 0;
+let clockStep = 0;
 let hostLocale: TranslatedLocale = "en";
 
 interface Step {
@@ -541,7 +542,10 @@ async function boot<T>(use: (services: Booted) => Promise<T>): Promise<T> {
       throw new Error("Not used by the fake socket.");
     },
     fetchVersion: async () => phone.liveVersions.shift() ?? null,
-    now: () => Date.now() + clockOffset,
+    now: () => {
+      clockOffset += clockStep;
+      return Date.now() + clockOffset;
+    },
   });
   const messaging = new MessagingService({
     threads: agents.messaging,
@@ -2793,14 +2797,18 @@ async function run() {
 
           phone.refused.set(GROUP, "463");
           from = phone.sent.length;
-          const refusedPost = await post({ text: "Refused", files: ["offer.png"] }).finally(() =>
-            phone.refused.delete(GROUP),
-          );
+          const refusedPost = await post({ text: "Refused", files: ["offer.png"] });
+          const refusedFile = await runCauseEffect(
+            agents.messaging.deliver(connectionId(agents), GROUP, "", [
+              { name: "offer.png", path: png, mimeType: "image/png" },
+            ]),
+          ).finally(() => phone.refused.delete(GROUP));
+          assert.deepEqual(refusedFile, { failure: "refused" }, "A refused file output is not refused.");
           assert.equal(refusedPost.success, false, "A refused post counted as sent.");
           assert.ok(refusedPost.contentItems[0]?.text?.includes("whatsapp_463"), refusedPost.contentItems[0]?.text);
           assert.equal(
             toGroup(from).filter((sent) => "image" in sent.content || "text" in sent.content).length,
-            1,
+            2,
             "A refused post was sent again apart.",
           );
 
@@ -4099,6 +4107,15 @@ async function run() {
         const cause = refused._tag === "Failure" ? refused.failure.cause : null;
         assert.ok(cause instanceof WhatsAppRefusedError, "The failure does not say that WhatsApp refused the post.");
         assert.equal(cause.code, "whatsapp_463");
+        const deliver = (text: string) =>
+          runCauseEffect(agents.messaging.deliver(connectionId(agents), contactJid, text));
+        assert.deepEqual(await deliver("Only part"), { failure: "refused" }, "A refused output is not refused.");
+        phone.refused.delete(contactJid);
+        const partsBefore = phone.textsTo(contactJid).length;
+        const long = deliver("word ".repeat(Math.ceil(WHATSAPP_TEXT_LIMIT / 5) + 1));
+        await until(() => phone.textsTo(contactJid).length > partsBefore, "the first part of the long output");
+        phone.refused.set(contactJid, "463");
+        assert.deepEqual(await long, { failure: "unknown" }, "An output that was sent in part is not uncertain.");
       } finally {
         phone.refused.delete(contactJid);
       }
@@ -4464,8 +4481,51 @@ async function run() {
           "connected again after the unconfirmed routine result",
           20_000,
         );
+        const handle = runtime.get(credentials.get(connectionId(agents))?.storeId ?? "");
+        assert.ok(handle, "No open store.");
+        const goOnline = async () => {
+          phone.offline = false;
+          handle.session.reconnect();
+          await until(() => connection(messaging)?.state === "connected", "connected after the offline output");
+        };
+        const pastSendDeadline = 6 * 60_000;
+        phone.offline = true;
+        phone.current().close(428);
+        await until(() => !handle.session.socket(), "the offline number");
+        addRun("run-33263", "run-33263 text");
+        clockStep = pastSendDeadline;
+        await Effect.runPromise(results.sweep());
+        clockStep = 0;
+        assert.equal(delivery("run-33263")?.status, "pending", "A result for an offline number does not wait.");
+        resultClock += 5 * 60_000;
+        let retried = false;
+        const retry = Effect.runPromise(results.sweep()).then(() => {
+          retried = true;
+        });
+        await until(() => retried, "the retry that does not wait for the offline number");
+        await retry;
+        assert.equal(delivery("run-33263")?.status, "pending", "The retry for an offline number ended the result.");
+        await goOnline();
+        resultClock += 5 * 60_000;
+        await Effect.runPromise(results.sweep());
+        assert.equal(delivery("run-33263")?.status, "sent", "The result was not sent when the number was online.");
+        assert.equal(
+          phone.textsTo(GROUP).filter((text) => text.includes("run-33263 text")).length,
+          1,
+          "The waiting result was not sent once.",
+        );
+        phone.offline = true;
+        phone.dropNext = GROUP;
+        clockStep = pastSendDeadline;
+        const lost = await runCauseEffect(agents.messaging.deliver(connectionId(agents), GROUP, "Lost, then offline"));
+        clockStep = 0;
+        assert.deepEqual(lost, { failure: "unknown" }, "An output that can be in the chat is not uncertain.");
+        await goOnline();
         return { confirmed: "sent", unconfirmed: unconfirmed.status, reason: unconfirmed.reason, parts };
       } finally {
+        clockStep = 0;
+        phone.offline = false;
+        phone.dropNext = null;
         phone.holdAcks = false;
         phone.noDeviceList = null;
         await Effect.runPromise(results.close());

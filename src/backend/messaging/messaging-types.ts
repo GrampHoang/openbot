@@ -228,7 +228,12 @@ export interface MessagingAdapter {
     target: MessageTarget,
     files: MessagingAnswerFile[],
   ): Effect.Effect<
-    { skipped: string[]; firstId: string | null; skipReasons?: readonly SkippedUpload[] },
+    {
+      skipped: string[];
+      firstId: string | null;
+      skipReasons?: readonly SkippedUpload[];
+      failures?: readonly MessagingAdapterError[];
+    },
     MessagingAdapterError
   >;
   postFileWithText?(
@@ -342,6 +347,10 @@ export class TelegramCallError extends Error {
 
 export const WhatsAppSentIds = Context.Reference<string[] | null>("openbot/WhatsAppSentIds", {
   defaultValue: () => null,
+});
+
+export const WhatsAppPostWaitsForConnection = Context.Reference<boolean>("openbot/WhatsAppPostWaitsForConnection", {
+  defaultValue: () => true,
 });
 
 export const WhatsAppPostNeedsConfirmation = Context.Reference<boolean>("openbot/WhatsAppPostNeedsConfirmation", {
