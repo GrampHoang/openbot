@@ -52,10 +52,21 @@ const workspace = join(runRoot, "workspace");
 const shared = join(runRoot, "Shared");
 const writableFolder = join(runRoot, "writable");
 const lockedFolder = join(runRoot, "locked");
-for (const folder of [workspace, shared, writableFolder, lockedFolder]) await mkdir(folder, { recursive: true });
+const lockedParent = join(runRoot, "locked-parent");
+const nestedFolder = join(lockedParent, "nested");
+const nestedUnlisted = join(lockedParent, "unlisted");
+for (const folder of [workspace, shared, writableFolder, lockedFolder, nestedFolder, nestedUnlisted])
+  await mkdir(folder, { recursive: true });
 await chmod(lockedFolder, 0o555);
+await chmod(lockedParent, 0o555);
 const systemFolder = await firstUnwritableSystemFolder();
-const addedFolders = [writableFolder, lockedFolder, ...(systemFolder ? [systemFolder] : [])];
+const addedFolders = [
+  writableFolder,
+  lockedFolder,
+  lockedParent,
+  nestedFolder,
+  ...(systemFolder ? [systemFolder] : []),
+];
 
 const agent: AgentSummary = {
   id: "codex-unwritable-folder-e2e",
@@ -99,24 +110,28 @@ try {
   await chmod(lockedFolder, 0o555);
   await runCauseEffect(checkAgentFolders(agent));
   const after = await runSandbox(cli.executable, codexHome, roots, "after.txt");
+  const nested = await runSandbox(cli.executable, codexHome, roots, "nested.txt", nestedFolder);
+  const unlisted = await runSandbox(cli.executable, codexHome, roots, "unlisted.txt", nestedUnlisted);
 
   expectations.push(
     {
       name: "only the writable folder is listed for edits",
       expected: true,
-      actual: mixed.includes(`folders to work in: ${writableFolder}. You can change files`),
+      actual: mixed.includes(`folders to work in: ${writableFolder}, ${nestedFolder}. You can change files`),
     },
     {
       name: "the locked folder stays visible as read-only",
       expected: true,
       actual:
-        mixed.includes(`Do not request approval for these folders.\n${lockedFolder}`) &&
+        mixed.includes(`tell the user that OpenBot cannot write there.\n${lockedFolder}\n${lockedParent}`) &&
         !mixed.includes("the folders the user gave you,"),
     },
     {
       name: "the instructions follow restored write access",
       expected: true,
-      actual: unlocked.includes(`folders to work in: ${writableFolder}, ${lockedFolder}. You can change files`),
+      actual: unlocked.includes(
+        `folders to work in: ${writableFolder}, ${lockedFolder}, ${nestedFolder}. You can change files`,
+      ),
     },
     { name: "roots keep the workspace", expected: true, actual: roots.includes(workspace) },
     { name: "roots keep the shared folder", expected: true, actual: roots.includes(shared) },
@@ -142,6 +157,16 @@ try {
       expected: true,
       actual: runtimeWorkspaceRoots.includes(writableFolder),
     },
+    {
+      name: "an added folder inside a locked folder is writable in the sandbox",
+      expected: true,
+      actual: nested.exitCode === 0 && nested.written,
+    },
+    {
+      name: "another folder inside a locked folder needs approval",
+      expected: true,
+      actual: unlisted.exitCode !== 0 && !unlisted.written && (await isWritable(nestedUnlisted)),
+    },
     { name: "unfiltered roots stop the command", expected: false, actual: before.exitCode === 0 },
     { name: "filtered roots run the command", expected: true, actual: after.exitCode === 0 && after.written },
     {
@@ -158,6 +183,7 @@ try {
   process.exitCode = 1;
 } finally {
   await chmod(lockedFolder, 0o755).catch(() => undefined);
+  await chmod(lockedParent, 0o755).catch(() => undefined);
   await rm(runRoot, { recursive: true, force: true });
 }
 
@@ -166,8 +192,9 @@ async function runSandbox(
   codexHome: string,
   roots: readonly string[],
   fileName: string,
+  folder = workspace,
 ): Promise<SandboxRun> {
-  const path = join(workspace, fileName);
+  const path = join(folder, fileName);
   const run = await runProcess(
     executable,
     [

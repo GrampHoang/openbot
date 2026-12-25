@@ -663,7 +663,6 @@ export function developerInstructionParts(
   const writableFolderList = readOnlyFolders.length
     ? "the writable folders listed above, "
     : "the folders the user gave you, ";
-  const approvalException = readOnlyFolders.length ? " (except in the read-only folders below)" : "";
   const excluded = workspaceExcludedFolders(agent);
   const instructionsFileName = options.instructionsFileName ?? "AGENTS.md";
   const style = options.responseStyle ?? DEFAULT_RESPONSE_STYLE;
@@ -828,7 +827,7 @@ export function developerInstructionParts(
     agentProviderDescriptor(agent.provider).foldersInFullAccess
       ? folderToolsInstruction(workspaceAccessEnforced(agent), folders.length > 0)
       : workspaceAccessEnforced(agent)
-        ? `The user limited you to Workspace only. You can read files anywhere, run local commands, and use the network, but a sandbox lets you write only in your working directory, the shared directory, ${folders.length ? writableFolderList : ""}and the temporary directories. Do not try to get around the sandbox. When a task truly needs a write outside these directories${approvalException}, ${
+        ? `The user limited you to Workspace only. You can read files anywhere, run local commands, and use the network, but a sandbox lets you write only in your working directory, the shared directory, ${folders.length ? writableFolderList : ""}and the temporary directories. Do not try to get around the sandbox. When a task truly needs a write outside these directories, ${
             agent.provider === "claude"
               ? "make that one change with a file edit tool, which asks the user, and say why; commands cannot write there; the user decides"
               : agent.provider === "codex"
@@ -838,7 +837,7 @@ export function developerInstructionParts(
         : "You have full local computer, filesystem, command, and network access as requested by the user.",
     ...(readOnlyFolders.length
       ? [
-          `You can read files in these read-only folders. If a task needs a change there, tell the user that OpenBot cannot write there. Do not request approval for these folders.\n${readOnlyFolders.join("\n")}`,
+          `The user also gave you these folders, but this computer does not let OpenBot write directly in them. You can read them. A folder that you can work in stays writable, also inside one of these. Other files and subfolders in them can have their own permissions: before you request approval for a change there, read the owner and mode with ls -ld, because test -w always fails in the sandbox. When OpenBot's user cannot write there, approval does not help: do not request it, and tell the user that OpenBot cannot write there.\n${readOnlyFolders.join("\n")}`,
         ]
       : []),
     ...(excluded.length
