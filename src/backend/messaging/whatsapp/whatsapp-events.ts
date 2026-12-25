@@ -202,6 +202,9 @@ export async function whatsAppInbound(
 
   const quotedThread = quotedId ? context.threadOf(quotedId) : null;
   const everyMessage = isGroup && answersEveryMessage(context.rules, chatJid);
+  const ownGroupChatter =
+    isGroup && Boolean(key.fromMe) && (isOtherOpenBotPost(text) || !(everyMessage || namesMe || repliesToPost));
+  const savedOnly = historyOnly || ownGroupChatter;
   const threadKey = !isGroup ? WHATSAPP_DIRECT_THREAD : (quotedThread ?? (everyMessage ? WHATSAPP_DIRECT_THREAD : id));
   const target: MessageTarget = {
     platformChannelId: chatJid,
@@ -209,7 +212,7 @@ export async function whatsAppInbound(
   };
 
   const approve = APPROVE_TEXT.test(text.trim());
-  if (!historyOnly && (approve || DECLINE_TEXT.test(text.trim())) && files.length === 0) {
+  if (!savedOnly && (approve || DECLINE_TEXT.test(text.trim())) && files.length === 0) {
     const menu =
       (quotedId ? ((m) => (m ? { messageId: quotedId, menu: m } : null))(context.chats.menu(quotedId)) : null) ??
       (everyMessage ? null : context.chats.latestMenu(chatJid, threadKey));
@@ -243,7 +246,7 @@ export async function whatsAppInbound(
     ...(files.length ? { files } : {}),
   };
   const groupNotice = isGroup && !namesMe && files.length === 0 && (isWhatsAppGroupFailure(text) || customStatus);
-  if (historyOnly || unreadable || groupNotice || (isGroup && !addressed && !quotedThread)) {
+  if (savedOnly || unreadable || groupNotice || (isGroup && !addressed && !quotedThread)) {
     context.chats.rememberMessage(remembered);
     return null;
   }
