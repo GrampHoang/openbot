@@ -4233,7 +4233,7 @@ export class AcpAgentClient extends EventEmitter<ClientEvents> {
       ) {
         turn.reasoned = true;
         turn.receivedOutput = false;
-        const item = { id: turn.itemId, type: "agentMessage", phase: "final_answer", text: "" } satisfies ThreadItem;
+        const item = { id: turn.itemId, type: "agentMessage", phase: "commentary", text: "" } satisfies ThreadItem;
         this.emit("notification", { method: "item/completed", params: { threadId: thread.id, turnId: turn.id, item } });
         this.#endMessage(turn);
       }
