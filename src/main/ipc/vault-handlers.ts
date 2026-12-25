@@ -24,7 +24,7 @@ import { twoStepKeySecret } from "@openbot/contracts/two-step-code";
 import type { AppTranslate } from "@openbot/i18n";
 import { sourceText } from "@openbot/i18n/source";
 import { registerSecretValue, registerSecretValues } from "@openbot/logging";
-import { importVaultCsvParts, vaultCsvParts } from "@openbot/team-client/vault-csv-parts";
+import { importVaultCsvParts, VAULT_CSV_FILE_LIMIT, vaultCsvParts } from "@openbot/team-client/vault-csv-parts";
 import { userErrorMessage } from "@openbot/user-errors";
 import type { Effect } from "effect";
 import { type BrowserWindow, clipboard, dialog, type OpenDialogOptions } from "electron";
@@ -34,7 +34,7 @@ import type { RemoteRequestInit } from "../remote-server-client";
 import type { RemoteWorkflowError } from "../remote-service-effects";
 import { parseLoginCsv } from "../vault-csv";
 import { decodeVaultSaveInput, decodeVaultSecretRequest } from "../vault-inputs";
-import { VAULT_CSV_LIMIT, type VaultService } from "../vault-service";
+import type { VaultService } from "../vault-service";
 import { handler, type IpcGroupHandlers, payloadHandler } from "./define-ipc-group";
 import { scopedHandler, scopedQueryHandler } from "./scoped-handler";
 import { stringPayload } from "./validation";
@@ -119,7 +119,7 @@ export function vaultIpcHandlers({
   const remoteImportCsv = async (serverId: string): Promise<VaultImportResult> => {
     if (!remoteServers.supportsCapability(serverId, VAULT_IMPORT_CAPABILITY))
       throw new Error(sourceText("error.team.vaultUnsupported"));
-    const csv = await readCsv(VAULT_CSV_LIMIT);
+    const csv = await readCsv(VAULT_CSV_FILE_LIMIT);
     if (csv === null) return null;
     const { logins } = parseLoginCsv(csv);
     registerSecretValues(
@@ -162,12 +162,12 @@ export function vaultIpcHandlers({
         clipboard.writeText(vault.reveal(request));
       }),
       importCsv: handler(async () => {
-        const csv = await readCsv(VAULT_CSV_LIMIT);
+        const csv = await readCsv(VAULT_CSV_FILE_LIMIT);
         return csv === null ? null : runCauseEffect(vault.importCsv(csv));
       }),
       hostImportCsv: scopedQueryHandler({
         local: async () => {
-          const csv = await readCsv(VAULT_CSV_LIMIT);
+          const csv = await readCsv(VAULT_CSV_FILE_LIMIT);
           return csv === null ? null : runCauseEffect(vault.importCsv(csv));
         },
         remote: remoteImportCsv,

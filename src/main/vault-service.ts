@@ -32,7 +32,6 @@ import { vaultPrimaryWebsite, vaultWebsiteAddresses as websiteAddresses } from "
 import type { AppTextKey } from "@openbot/i18n";
 import { sourceText } from "@openbot/i18n/source";
 import { createOpenBotLogger, replaceSecretValueGroup } from "@openbot/logging";
-import { VAULT_CSV_FILE_LIMIT } from "@openbot/team-client/vault-csv-parts";
 import { Effect, Semaphore } from "effect";
 import {
   isWebProtocol,
@@ -368,8 +367,6 @@ function replaceOrAdd<T extends { id: string }>(items: readonly T[], item: T): T
     ? items.map((current) => (current.id === item.id ? item : current))
     : [...items, item];
 }
-
-export const VAULT_CSV_LIMIT = VAULT_CSV_FILE_LIMIT;
 
 const logger = createOpenBotLogger("vault");
 
