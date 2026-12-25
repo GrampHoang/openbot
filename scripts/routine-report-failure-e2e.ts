@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -91,6 +92,7 @@ interface FakeCall {
 
 const calls = (...items: FakeCall[]) => `<<CALLS${JSON.stringify(items)}CALLS>>`;
 const reportFailure = (reason: string): FakeCall => ({ tool: "routine_report_failure", arguments: { reason } });
+const failRun = (reason: string): FakeCall[] => [reportFailure(reason), reportFailure(reason)];
 const noUpdate: FakeCall = { tool: "routine_no_update", arguments: {} };
 const inspectRoutines = (...next: FakeCall[]) => calls({ tool: "list_routines", arguments: {} }, ...next);
 const pauseRoutine = (routineId: string): FakeCall => ({
@@ -494,14 +496,14 @@ try {
   const since = new Date().toISOString();
 
   const healthName = "Health check";
-  const health = createRoutine(checker.id, healthName, `Check the server. ${inspectRoutines(reportFailure(REASON))}`);
+  const health = createRoutine(checker.id, healthName, `Check the server. ${inspectRoutines(...failRun(REASON))}`);
   const plain = createRoutine(checker.id, "Plain check", "Check the build.");
   const broken = createRoutine(checker.id, "Broken check", "Check the disk. PROVIDER-FAIL", "chat");
   const silent = createRoutine(checker.id, "Silent check", "Check the disk. SILENT-FAIL");
   const quietFailed = createRoutine(
     checker.id,
     "Quiet failed",
-    `Check quietly. ${calls(noUpdate, reportFailure(REASON))}`,
+    `Check quietly. ${calls(noUpdate, ...failRun(REASON))}`,
   );
   const quietOk = createRoutine(checker.id, "Quiet ok", `Check quietly. NOTICE ${calls(noUpdate)}`);
   const quietEmpty = createRoutine(checker.id, "Quiet empty", `Check quietly. EMPTY-ANSWER ${calls(noUpdate)}`);
@@ -566,12 +568,12 @@ try {
   const failedThenQuiet = createRoutine(
     checker.id,
     "Failed then quiet",
-    `Check quietly. ${calls(reportFailure(REASON), noUpdate)}`,
+    `Check quietly. ${calls(...failRun(REASON), noUpdate)}`,
   );
   const relayed = createRoutine(
     relay.id,
     "Mirror check",
-    `Check the mirror and hand on. <<NEXT${JSON.stringify([reportFailure(LINK_REASON)])}NEXT>>`,
+    `Check the mirror and hand on. <<NEXT${JSON.stringify(failRun(LINK_REASON))}NEXT>>`,
   );
   const destination = {
     connectionId: "connection-1",
@@ -1440,6 +1442,98 @@ try {
       quietness.failedThenQuiet?.includes(FAILED_ANSWER) === true,
     quietness,
   );
+  const askedRunOf = async (name: string, instruction: string) => {
+    const routine = createRoutine(checker.id, name, instruction);
+    const ran = await settledRun(
+      name,
+      await runCauseEffect(
+        agents.runRoutineFromAutomation({ agentId: checker.id, routineId: routine.id, payload: "" }),
+      ),
+    );
+    return { routine, ...ran, shown: () => shownAnswers(routine.id, ran.delivery.turnId) };
+  };
+  const greenAnswer = "The build is green.";
+  const withdrawn = await askedRunOf(
+    "Withdrawn failure",
+    `Check the build. ${calls(reportFailure(REASON))} ${finalAnswer(greenAnswer)}`,
+  );
+  const withdrawnTool = toolResults(withdrawn.delivery.turnId, "routine_report_failure")[0]?.result;
+  pass(
+    "The first failure report asks the agent to check its reason and does not end the run as failed (#39228)",
+    withdrawnTool?.success === true &&
+      withdrawnTool.contentItems.some(
+        (item) => item.text.includes("not-failed-yet") && item.text.includes("call this tool again with the cause"),
+      ),
+    withdrawnTool,
+  );
+  pass(
+    "A run that answers after one failure report ends done with its answer (#39228)",
+    withdrawn.run.status === "succeeded" &&
+      withdrawn.run.error === null &&
+      withdrawn.run.quiet !== true &&
+      withdrawn.shown()?.includes(greenAnswer) === true,
+    { run: withdrawn.run, shown: withdrawn.shown() },
+  );
+  const quietWithdrawn = await askedRunOf(
+    "Quiet, then withdrawn failure",
+    `Check the build. ${calls(noUpdate, reportFailure(REASON))} ${finalAnswer(greenAnswer)}`,
+  );
+  pass(
+    "An answer after routine_no_update and one failure report shows (#39228)",
+    quietWithdrawn.run.status === "succeeded" && quietWithdrawn.shown()?.includes(greenAnswer) === true,
+    { run: quietWithdrawn.run, shown: quietWithdrawn.shown() },
+  );
+  const unconfirmed = [
+    await askedRunOf("Asked, then no answer", `Check. RUN-STEP NO-FINAL ${calls(reportFailure(REASON))}`),
+    await askedRunOf("Asked, then no update", `Check. RUN-STEP NO-FINAL ${calls(reportFailure(REASON), noUpdate)}`),
+    await askedRunOf("Asked, then marker", `Check. ${calls(reportFailure(REASON))} ${finalAnswer("[[no-update]]")}`),
+  ];
+  pass(
+    "A run that ends with no answer after one failure report fails with the reason (#39228)",
+    unconfirmed.every(({ run }) => run.status === "failed" && run.error?.includes("Connection refused") === true),
+    unconfirmed.map(({ run }) => run),
+  );
+  const channelRunOf = async (name: string, ...items: FakeCall[]) => {
+    const channelId = randomUUID();
+    await runCauseEffect(
+      agents.channels.command(
+        {
+          type: "save",
+          channelId,
+          operationId: randomUUID(),
+          draft: {
+            name,
+            title: "",
+            instructions: "Complete the requested steps.",
+            leadAgentId: checker.id,
+            members: [{ agentId: checker.id }],
+          },
+        },
+        { id: "local", name: "Alex" },
+      ),
+    );
+    const routine = agents.createChannelRoutine({
+      channelId,
+      name,
+      instruction: `Check the channel. ${calls(...items)} ${finalAnswer(greenAnswer)}`,
+      active: false,
+      timezone: "UTC",
+      schedule: { kind: "daily", time: "09:00" },
+    });
+    await runCauseEffect(agents.testChannelRoutine({ channelId, routineId: routine.id }));
+    return waitFor(`${name} to end`, () =>
+      agents
+        .listChannelRoutineRuns({ channelId, routineId: routine.id })
+        .find((run) => run.status === "succeeded" || run.status === "failed"),
+    );
+  };
+  const channelWithdrawn = await channelRunOf("Channel withdrawn", reportFailure(REASON));
+  const channelConfirmed = await channelRunOf("Channel confirmed", ...failRun(REASON));
+  pass(
+    "The owner of a channel routine run is asked once, and a second report fails the run (#39228)",
+    channelWithdrawn.status === "succeeded" && channelConfirmed.status === "failed",
+    { channelWithdrawn, channelConfirmed },
+  );
   const quietOkThread = routineThreadOf(quietOk.id);
   const quietOkNotes = quietOkThread
     ? agents
@@ -2036,11 +2130,17 @@ try {
       quietAfterReply.linked.input.includes("I asked Checker.\n\nThe late result.\n\nCheck it."),
     quietAfterReply,
   );
-  const failedFlow = await quietFlow("Failed linked step", "Check it.", [reportFailure(LINK_REASON)]);
+  const failedFlow = await quietFlow("Failed linked step", "Check it.", failRun(LINK_REASON));
   pass(
     "The agent after a failed linked step says that the earlier agent did not finish (#22748)",
     failedFlow.last?.status === "skipped" && failedFlow.last.error === EARLIER_ENDED,
     failedFlow,
+  );
+  const askedFlow = await quietFlow("Withdrawn linked failure", "Check it.", [reportFailure(LINK_REASON)]);
+  pass(
+    "A linked step that answers after one failure report does not stop the flow (#39228)",
+    askedFlow.linked?.status === "succeeded" && askedFlow.last?.status === "succeeded",
+    askedFlow,
   );
   const newestRun = (routineId: string) => agents.listRoutineRuns({ agentId: relay.id, routineId })[0];
   const failedRun = newestRun(failedFlow.routine.id);
@@ -2208,8 +2308,8 @@ try {
   pass("A person's resume and pause clear the run that paused the routine (#10048)", userPaused === undefined, {
     userPaused,
   });
-  const pausedThenFailed = await selfPausing("Paused then failed", (id) => [pauseRoutine(id), reportFailure(REASON)]);
-  const resumedResult = toolResults(pausedThenFailed.turnId, "routine_report_failure")[0]?.result;
+  const pausedThenFailed = await selfPausing("Paused then failed", (id) => [pauseRoutine(id), ...failRun(REASON)]);
+  const resumedResult = toolResults(pausedThenFailed.turnId, "routine_report_failure")[1]?.result;
   const pausedThenFailedReason = agents
     .listRoutines(checker.id)
     .find((entry) => entry.id === pausedThenFailed.ran.run.routineId)?.pausedByRun;
@@ -2221,7 +2321,7 @@ try {
       resumedResult?.contentItems.some((item) => item.text.includes("the routine is on again")) === true,
     { active: pausedThenFailed.active, run: pausedThenFailed.ran.run.status, resumedResult },
   );
-  const failedThenPaused = await selfPausing("Failed then paused", (id) => [reportFailure(REASON), pauseRoutine(id)]);
+  const failedThenPaused = await selfPausing("Failed then paused", (id) => [...failRun(REASON), pauseRoutine(id)]);
   const refusedPause = toolResults(failedThenPaused.turnId, "update_routine")[0]?.result;
   pass(
     "A run that reported a failure cannot pause its own routine (#9856)",
@@ -2230,6 +2330,23 @@ try {
       refusedPause?.success === false &&
       refusedPause.contentItems.some((item) => item.text.includes("not a stop condition")),
     { active: failedThenPaused.active, run: failedThenPaused.ran.run.status, refusedPause },
+  );
+  const stoppedAfterQuestion = await selfPausing("Paused, then withdrawn failure", (id) => [
+    pauseRoutine(id),
+    reportFailure(REASON),
+  ]);
+  const failedAfterQuestion = await selfPausing(
+    "Paused, then asked, then marker",
+    (id) => [pauseRoutine(id), reportFailure(REASON)],
+    "[[no-update]]",
+  );
+  pass(
+    "One failure report keeps a pause only when the run then answers (#39228)",
+    stoppedAfterQuestion.active === false &&
+      stoppedAfterQuestion.ran.run.status === "succeeded" &&
+      failedAfterQuestion.active === true &&
+      failedAfterQuestion.ran.run.status === "failed",
+    { stoppedAfterQuestion, failedAfterQuestion },
   );
   const stopPrompt = fakeEntries().find(
     (entry) => entry.method === "turn/start" && entry.turnId === stopped.turnId,

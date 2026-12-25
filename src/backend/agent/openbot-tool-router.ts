@@ -399,6 +399,7 @@ import {
   ROUTINE_NO_UPDATE_MARKER,
   ROUTINE_NO_UPDATE_TOOL,
   ROUTINE_REPORT_FAILURE_TOOL,
+  type RoutineFailureReport,
   saysNothingFailed,
 } from "./routine-quiet-runs";
 import type { RoutineScheduler } from "./routine-scheduler";
@@ -615,6 +616,8 @@ const FEEDBACK_ERROR_THREADS = 200;
 const FEEDBACK_NEW_REPORT_MS = 60 * 60_000;
 const FEEDBACK_NEW_REPORT_RECHECK_MS = 2 * 60_000;
 const ROUTINE_RUN_TURNS = 200;
+const ROUTINE_FAILURE_QUESTION =
+  "OpenBot did not end this run as failed yet. Compare your reason with the results of your steps in this run. When you did the task, do not call this tool again: give your answer as usual. When a tool or service that the task needs failed once, or you did not call it, try it now if that is safe. When the task still could not be done, call this tool again with the cause. A failure is not a reason to pause this routine.";
 
 interface RoutineRunTurn {
   ended: "failed" | "quiet" | null;
@@ -784,7 +787,13 @@ export interface OpenBotToolRouterHooks {
     turnId: string,
     channelRun: boolean,
   ): "quiet" | "shown" | "unanswered" | null;
-  reportRoutineFailure(agentId: string, turnId: string, reason: string, channelRun: boolean): boolean;
+  reportRoutineFailure(
+    agentId: string,
+    turnId: string,
+    reason: string,
+    channelRun: boolean,
+    alreadyAsked: boolean,
+  ): RoutineFailureReport | null;
   requestNewChat(agentId: string, routineDeliveryId: string | null): void;
   requestChannelContext(agentId: string, channelId: string, taskId: string): void;
   startNewChatFor(agentId: string, requesterId: string): Effect.Effect<NewChatStart>;
@@ -997,6 +1006,7 @@ export class OpenBotToolRouter {
   readonly #pendingMessageSends = new Map<string, Deferred.Deferred<QueuedMessageReceipt, ToolOperationFailed>>();
   readonly #feedbackChecks = new Map<number, number>();
   readonly #routineRunTurns = new Map<string, RoutineRunTurn>();
+  readonly #failureAskedTurns = new Set<string>();
   readonly #taskSignInCards = new Set<string>();
   readonly #serverClaims: AgentServerClaims | null;
   readonly #browserProfiles: () => AgentBrowserProfiles | null;
@@ -3729,12 +3739,22 @@ export class OpenBotToolRouter {
         return openBotToolFailure(
           "In a channel routine run, only the owner of the request can end the run as failed. Say in your result that the task could not be done, and why.",
         );
-      if (saysNothingFailed(reason) && this.#inWorkflowStep(senderAgentId, params.turnId))
+      if (saysNothingFailed(reason) && this.#inWorkflowStep(senderAgentId, params.turnId)) {
+        this.#noteFailureAsked(params.turnId);
         return openBotToolFailure(
           "This reason says that nothing failed, so OpenBot did not end the run as failed. When the task was done, do not call this tool again: give your answer as usual. When the task could not be done, call it again with only the cause as the reason.",
         );
-      if (!this.#hooks.reportRoutineFailure(senderAgentId, params.turnId, reason, channelRun?.part === "owner"))
-        return openBotToolFailure("Use this tool only in a routine run.");
+      }
+      const report = this.#hooks.reportRoutineFailure(
+        senderAgentId,
+        params.turnId,
+        reason,
+        channelRun?.part === "owner",
+        this.#failureAskedTurns.has(params.turnId),
+      );
+      if (report === null) return openBotToolFailure("Use this tool only in a routine run.");
+      if (report === "questioned")
+        return openBotToolResult({ status: "not-failed-yet", note: ROUTINE_FAILURE_QUESTION });
       const results = this.#endRoutineRunTurn(params.turnId, "failed", params);
       return openBotToolResult({
         status: "failed",
@@ -4893,6 +4913,17 @@ export class OpenBotToolRouter {
 
   endQuietRoutineRun(turnId: string): void {
     if (this.#routineRunTurns.has(turnId)) this.#endRoutineRunTurn(turnId, "quiet", null);
+  }
+
+  endFailedRoutineRun(turnId: string): void {
+    if (this.#routineRunTurns.has(turnId)) this.#endRoutineRunTurn(turnId, "failed", null);
+  }
+
+  #noteFailureAsked(turnId: string): void {
+    this.#failureAskedTurns.add(turnId);
+    if (this.#failureAskedTurns.size <= ROUTINE_RUN_TURNS) return;
+    const [oldest] = this.#failureAskedTurns;
+    if (oldest !== undefined) this.#failureAskedTurns.delete(oldest);
   }
 
   #endRoutineRunTurn(

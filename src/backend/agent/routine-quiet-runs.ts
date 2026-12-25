@@ -97,6 +97,8 @@ const NO_FAILURE_WORDS = [
 
 const NO_FAILURE_REASON = new RegExp(`^(?:${NO_FAILURE_WORDS.join("|")})\\s*(?:[;.；。]|$)`, "iu");
 
+export type RoutineFailureReport = "questioned" | "failed";
+
 export function saysNothingFailed(reason: string): boolean {
   return NO_FAILURE_REASON.test(reason.trim());
 }
@@ -200,6 +202,16 @@ export function isRoutineNoUpdateLookalike(text: string): boolean {
   if (BRACKETS_ONLY.test(answer)) return true;
   const markerShaped = MARKER_OPENER.test(answer) || JOINED_WORDS.test(answer);
   return markerShaped && NO_UPDATE_LOOKALIKE_PHRASES.includes(lookalikePhrase(answer));
+}
+
+export function saysNothingNew(text: string): boolean {
+  return (
+    visibleText(text) === "" ||
+    isEmptyRunAnswer(text) ||
+    isFillerAnswer(text) ||
+    isRoutineNoUpdateLookalike(text) ||
+    isNoUpdateCallText(text)
+  );
 }
 
 export function mayBecomeRoutineNoUpdateLookalike(text: string): boolean {

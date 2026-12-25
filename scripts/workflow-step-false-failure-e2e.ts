@@ -329,7 +329,7 @@ try {
   pass("The next step runs", quiet.next?.status === "done", JSON.stringify(quiet.next));
   pass("The run succeeds", quiet.detail.run.status === "done", JSON.stringify(quiet.detail.run));
 
-  const real = await runWorkflow("real failure", agent.id, REAL_FAILURE);
+  const real = await runWorkflow("real failure", agent.id, `${REAL_FAILURE}${THEN}${REAL_FAILURE}`);
   pass(
     "A real failure that starts with 'None of' is accepted",
     real.call.success === true && real.call.text.includes("failed"),
@@ -342,7 +342,7 @@ try {
   );
   pass("The next step is skipped", real.next?.status === "skipped", JSON.stringify(real.next));
 
-  const labeled = await runWorkflow("labeled failure", agent.id, LABELED_FAILURE);
+  const labeled = await runWorkflow("labeled failure", agent.id, `${LABELED_FAILURE}${THEN}${LABELED_FAILURE}`);
   pass(
     "A real failure that starts with 'N/A:' is accepted",
     labeled.call.success === true && labeled.select?.status === "failed" && labeled.select.error === LABELED_FAILURE,
@@ -359,6 +359,15 @@ try {
     "The second report in the same turn fails the step",
     repeated.select?.status === "failed" && repeated.select.error === REPEATED_FAILURE,
     JSON.stringify(repeated.select),
+  );
+
+  const withdrawn = await runWorkflow("withdrawn failure", agent.id, REAL_FAILURE);
+  pass(
+    "A step that answers after one failure report ends done (#39228)",
+    withdrawn.call.text.includes("not-failed-yet") &&
+      withdrawn.select?.status === "done" &&
+      withdrawn.next?.status === "done",
+    JSON.stringify({ call: withdrawn.call, select: withdrawn.select, next: withdrawn.next }),
   );
 
   report.passed = true;
