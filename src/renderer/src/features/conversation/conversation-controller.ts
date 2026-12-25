@@ -36,6 +36,7 @@ import {
 import { type StoredComposerDrafts, writeComposerDraftsOnChange } from "./composer-draft-storage";
 import { composerDraftKey } from "./conversation-keys";
 import { conversationPort, previewPageOwner } from "./conversation-port";
+import { discardDraft } from "./conversation-runtime";
 import type {
   ComposerDraft,
   ConversationProps,
@@ -515,9 +516,18 @@ export function createStableConversationState(
 
 type TasksPageDraft = Pick<ComposerDraft, "text" | "attachments"> & { sendingId?: string };
 
-export function createServerConversationState(keepSidePanelFiles = false) {
+export function createServerConversationState(keepSidePanelFiles = false, desktopServerId?: string) {
   const [tasksPageDrafts, setTasksPageDrafts] = createStore<Record<string, Record<string, TasksPageDraft>>>({});
   onCleanup(() => {
+    if (desktopServerId) {
+      const unsent = untrack(() =>
+        Object.values(tasksPageDrafts)
+          .flatMap((drafts) => Object.values(drafts))
+          .filter((draft) => !draft.sendingId)
+          .flatMap((draft) => draft.attachments.map((file) => file.id)),
+      );
+      for (const id of unsent) discardDraft(conversationPort().agent, id, desktopServerId);
+    }
     setTasksPageDrafts(() => ({}));
   });
   const storedSidePanels = keepSidePanelFiles ? readStoredSidePanels() : { shown: false, side: {} };
