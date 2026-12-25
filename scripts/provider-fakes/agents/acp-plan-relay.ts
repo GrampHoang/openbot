@@ -77,6 +77,23 @@ function updateSteps(peer: AcpPeer, sessionId: string, status: "in_progress" | "
   peer.update(sessionId, { sessionUpdate: "tool_call_update", toolCallId, status: "completed" });
 }
 
+function endWithDot(peer: AcpPeer, sessionId: string, text: string): string | null {
+  const [, asked] = /DOT (\w+)/u.exec(text) ?? [];
+  if (text.includes("Automatic continuation") && !readers.has(sessionId)) return "The report was sent.";
+  if (!asked) return null;
+  if (asked !== "WORK")
+    peer.update(sessionId, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Checking." } });
+  if (asked === "WORK" || asked === "STEP")
+    peer.update(sessionId, {
+      sessionUpdate: "tool_call",
+      toolCallId: `dot-${asked}`,
+      title: "Edit report",
+      kind: "edit",
+      status: "completed",
+    });
+  return asked === "WORK" ? "The report is ready." : ".";
+}
+
 function readNotes(peer: AcpPeer, sessionId: string, text: string): string | null {
   const [, asked] = /READ (\w+)/u.exec(text) ?? [];
   const reader = readers.get(sessionId) ?? (asked ? { kind: asked, part: 0 } : undefined);
@@ -152,7 +169,10 @@ serveFakeAcpAgent({
       .map((block) => block.text ?? "")
       .join(" ");
     if (text.includes("OpenBot finish check")) {
-      const verdict = text.includes("The notes say hello.") ? "done" : "continue";
+      const done = text.includes("DOT ")
+        ? !/DOT (?:NEXT|STEP)/u.test(text) || text.includes("The report was sent.")
+        : text.includes("The notes say hello.");
+      const verdict = done ? "done" : "continue";
       peer.say(sessionId, JSON.stringify({ verdict, missing: "Read the next part." }));
       peer.reply(request, { stopReason: "end_turn" });
       return;
@@ -173,6 +193,12 @@ serveFakeAcpAgent({
         sessionUpdate: "plan",
         entries: [{ content: "Wait for the webhook result", priority: "medium", status: "in_progress" }],
       });
+    const dot = sessionId ? endWithDot(peer, sessionId, text) : null;
+    if (dot !== null) {
+      peer.say(sessionId, dot);
+      peer.reply(request, { stopReason: "end_turn" });
+      return;
+    }
     const notes = sessionId ? readNotes(peer, sessionId, text) : null;
     if (notes !== null) {
       const kind = readers.get(sessionId ?? "")?.kind;

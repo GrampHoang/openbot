@@ -552,6 +552,14 @@ interface RelayPlanContinuation {
   teammateResult: { status: string; teammateWorks: boolean; errors: string[] } | null;
   nextSteps: NextStepNotes[];
   chatAppAnswers: (string | null)[];
+  shortReplies: ShortReplyChat[];
+}
+
+interface ShortReplyChat {
+  requests: string[];
+  status: string;
+  shown: string[];
+  errors: string[];
 }
 
 const NOTHING_CONTINUED: RelayPlanContinuation = {
@@ -563,6 +571,7 @@ const NOTHING_CONTINUED: RelayPlanContinuation = {
   teammateResult: null,
   nextSteps: [],
   chatAppAnswers: [],
+  shortReplies: [],
 };
 
 interface Report {
@@ -587,6 +596,7 @@ interface Report {
   relayPlanContinuation: RelayPlanContinuation | null;
   cursorPlanContinuation: RelayPlanContinuation | null;
   checkedRelay: RelayPlanContinuation | null;
+  checkedOpenCode: RelayPlanContinuation | null;
   antigravityStepList: RelayPlanContinuation | null;
 }
 
@@ -622,7 +632,7 @@ const noBrowser: AgentBrowserHost = {
 
 async function runRelayPlanContinuation(
   parent: string,
-  provider: "acp" | "cursor" | "antigravity",
+  provider: "acp" | "cursor" | "antigravity" | "opencode",
   model: string,
   finishCheck = false,
 ): Promise<RelayPlanContinuation> {
@@ -638,6 +648,7 @@ async function runRelayPlanContinuation(
   });
   process.env.OPENBOT_CURSOR_PATH = executable;
   process.env.OPENBOT_ANTIGRAVITY_PATH = executable;
+  process.env.OPENBOT_OPENCODE_PATH = executable;
   process.env.GEMINI_HOME = join(root, "gemini");
   process.env.CURSOR_DATA_DIR = join(root, "cursor-data");
   const customAgents = new CustomAgentStore({ path: join(root, "agents.json"), cipher: xorCipher });
@@ -739,6 +750,43 @@ async function runRelayPlanContinuation(
           .filter((prompt) => prompt.text?.includes("Your last message does not stay in the chat")).length,
       };
     };
+    const readShortReplies = async (requests: readonly { text: string; ends: string }[]): Promise<ShortReplyChat> => {
+      const texts = requests.map(({ text }) => text);
+      const writer = await createAgent(texts.join(", "));
+      const threadId = store.list().find((item) => item.id === writer.id)?.threadId ?? "";
+      const errorsBefore = errors.length;
+      const statusOf = (request: string) =>
+        agents.listQueue(writer.id).deliveries.find((delivery) => delivery.text === request)?.status ?? "";
+      const shownAfter = (request: string) => {
+        const saved = database.readConversationPage(writer.id, threadId, { type: "latest" }, 200).messages;
+        return saved
+          .slice(saved.findLastIndex((message) => message.author === "user" && message.text === request) + 1)
+          .flatMap(({ itemType, text }) => (itemType === "commentary" || !text ? [] : [`${itemType}: ${text}`]));
+      };
+      for (const { text, ends } of requests) {
+        await runCauseEffect(agents.sendMessage({ agentId: writer.id, text }));
+        await waitForProvider(
+          `the request "${text}" to end with "${ends}"`,
+          () => shownAfter(text).at(-1)?.endsWith(ends) && SETTLED.includes(statusOf(text)) && idle(writer.id),
+        );
+      }
+      const last = texts.at(-1) ?? "";
+      return { requests: texts, status: statusOf(last), shown: shownAfter(last), errors: errors.slice(errorsBefore) };
+    };
+    if (provider === "opencode") {
+      const work = { text: "DOT WORK", ends: "The report is ready." };
+      const sent = "The report was sent.";
+      const noAnswer = sourceText("error.provider.opencodeReasoningWithoutAnswer");
+      const shortReplies: ShortReplyChat[] = [];
+      for (const requests of [
+        [{ text: "DOT FIRST", ends: noAnswer }],
+        [work, { text: "DOT NEXT", ends: sent }],
+        [work, { text: "DOT DONE", ends: noAnswer }],
+        [{ text: "DOT STEP", ends: sent }],
+      ])
+        shortReplies.push(await readShortReplies(requests));
+      return { ...NOTHING_CONTINUED, shortReplies };
+    }
     const nextSteps: NextStepNotes[] = [];
     if (finishCheck) {
       for (const kind of ["NOTES", "QUOTE", "PLAN", "PRICE"]) nextSteps.push(await readNotesTurns(kind));
@@ -828,6 +876,7 @@ async function runRelayPlanContinuation(
       unansweredErrors,
       teammateResult,
       nextSteps,
+      shortReplies: [],
       chatAppAnswers,
       notes: shown
         .slice(turnStart + 1)
@@ -860,6 +909,7 @@ const report: Report = {
   relayPlanContinuation: null,
   cursorPlanContinuation: null,
   checkedRelay: null,
+  checkedOpenCode: null,
   antigravityStepList: null,
 };
 const clients: AgentClient[] = [];
@@ -1304,6 +1354,7 @@ try {
 
   report.relayPlanContinuation = await runRelayPlanContinuation(root, "acp", RELAY_MODEL);
   report.checkedRelay = await runRelayPlanContinuation(root, "acp", RELAY_MODEL, true);
+  report.checkedOpenCode = await runRelayPlanContinuation(root, "opencode", "relay", true);
   report.cursorPlanContinuation = await runRelayPlanContinuation(root, "cursor", "relay");
   report.antigravityStepList = await runRelayPlanContinuation(root, "antigravity", "relay");
   for (const { kind, desktop, phone, preview } of report.antigravityStepList.nextSteps) {
@@ -1339,6 +1390,24 @@ try {
     report.cursorPlanContinuation.teammateResult,
     { status: "completed", teammateWorks: true, errors: [] },
     "Cursor: an empty turn for a teammate result ends quietly while another teammate still works.",
+  );
+
+  const noAnswer = sourceText("error.provider.opencodeReasoningWithoutAnswer");
+  const continued = { status: "completed", shown: ["final_answer: The report was sent."], errors: [] };
+  assert.deepEqual(
+    report.checkedOpenCode.shortReplies,
+    [
+      { requests: ["DOT FIRST"], status: "failed", shown: [`turn-failure-notice: ${noAnswer}`], errors: [noAnswer] },
+      { requests: ["DOT WORK", "DOT NEXT"], ...continued },
+      {
+        requests: ["DOT WORK", "DOT DONE"],
+        status: "completed",
+        shown: [`no-answer-notice: ${noAnswer}`],
+        errors: [noAnswer],
+      },
+      { requests: ["DOT STEP"], ...continued, shown: ["final_answer: .", ...continued.shown] },
+    ],
+    "OpenCode: a reply of only punctuation continues through the finish check, or shows the no-answer notice.",
   );
 
   const announced = (part: number) => `The user wants the notes. Now I will check part ${part} of the file.`;

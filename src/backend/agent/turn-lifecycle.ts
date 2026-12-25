@@ -665,6 +665,7 @@ interface HeldNoAnswerNotice {
   provider: AgentProviderId;
   model: string | null;
   afterTeammateReply: boolean;
+  unfinished?: { reply: string; notice: string };
 }
 
 export interface TurnLifecycleOptions {
@@ -2270,6 +2271,7 @@ export class TurnLifecycle {
     const running = this.#runningTurns.get(turnId);
     if (
       running === undefined ||
+      this.#heldNoAnswerNotices.get(turnId)?.unfinished !== undefined ||
       this.#turnErrors.has(turnId) ||
       this.#failoverTurns.has(turnId) ||
       this.#limitedTurns.has(turnId) ||
@@ -2758,10 +2760,14 @@ export class TurnLifecycle {
     );
   }
 
-  #addNoAnswerNotice(turnId: string, provider: AgentProviderId, messages: ConversationMessage[]): string {
-    const text = sourceText("error.provider.stepsWithoutAnswer", {
+  #addNoAnswerNotice(
+    turnId: string,
+    provider: AgentProviderId,
+    messages: ConversationMessage[],
+    text = sourceText("error.provider.stepsWithoutAnswer", {
       provider: agentProviderDescriptor(provider).displayName,
-    });
+    }),
+  ): string {
     messages.push({
       id: `${turnId}:no-answer`,
       author: "system",
@@ -2781,10 +2787,10 @@ export class TurnLifecycle {
   #showNoAnswerAfterSteps(
     agentId: string,
     turnId: string,
-    { provider, model }: HeldNoAnswerNotice,
+    { provider, model, unfinished }: HeldNoAnswerNotice,
     messages: ConversationMessage[],
   ): void {
-    const notice = this.#addNoAnswerNotice(turnId, provider, messages);
+    const notice = this.#addNoAnswerNotice(turnId, provider, messages, unfinished?.notice);
     this.#hooks.emitError("agent_error", notice, agentId, {
       causeCode: "empty_answer",
       provider,
@@ -3195,6 +3201,31 @@ export class TurnLifecycle {
       agentId !== undefined &&
       this.#callTextEndsRun(agentId, threadId, this.#mailbox.findDeliveriesByTurn(agentId, turnId))
     );
+  }
+
+  checksUnfinishedReply(threadId: string, turnId: string, reply: string, notice: string): boolean {
+    const running = this.#runningTurns.get(turnId);
+    if (!running || this.#hooks.checkFinish === undefined) return false;
+    const { agentId, client } = running;
+    if (this.#hooks.skipsFinishCheck?.(agentId) === true || !this.#noAnswerNoticeThread(agentId, threadId))
+      return false;
+    const deliveries = this.#mailbox.findDeliveriesByTurn(agentId, turnId);
+    const taskId = this.#taskForThread(agentId, threadId);
+    if (routineRunTurn(deliveries) || this.#planContinues(agentId, taskId, turnId, deliveries, reply) === "no")
+      return false;
+    const fromUser = deliveries.every(({ delivery }) => delivery.sender.kind === "user");
+    const checked = fromUser
+      ? deliveries.some(({ planContinuation }) => planContinuation !== undefined) ||
+        usedToolsInRecentRequests(this.#threadSnapshot(agentId, threadId).messages)
+      : this.#userRequestOfReplies(agentId, deliveries, this.#hooks.reportBriefs(agentId)) !== null;
+    if (!checked) return false;
+    keepBounded(this.#heldNoAnswerNotices, turnId, {
+      provider: client.provider,
+      model: this.#hooks.turnModel(agentId, turnId),
+      afterTeammateReply: !fromUser,
+      unfinished: { reply, notice },
+    });
+    return true;
   }
 
   #releaseQuietAnswers(turnId: string): void {
@@ -5555,7 +5586,9 @@ export class TurnLifecycle {
       );
       if (turnShowsResult) for (const id of requestTurnIds) this.#heldNoAnswerNotices.delete(id);
       const heldNoAnswerNotice = turnShowsResult ? undefined : this.#heldNoAnswerNotice(requestTurnIds);
-      const checkedAnswer = judgedAnswer ?? (heldNoAnswerNotice !== undefined && toolSteps.length > 0 ? "" : undefined);
+      const consideredAnswer = judgedAnswer ?? heldNoAnswerNotice?.unfinished?.reply;
+      const checkedAnswer =
+        consideredAnswer ?? (heldNoAnswerNotice !== undefined && toolSteps.length > 0 ? "" : undefined);
       const continuesRecentWork =
         checkedAnswer !== undefined &&
         !waitsForUser(checkedAnswer) &&
@@ -5595,12 +5628,12 @@ export class TurnLifecycle {
               earlierPlan: earlierPlanOf(snapshot.messages, turnId, (planTurnId) =>
                 this.#mailbox.planWaitedForUser(agentId, planTurnId),
               ),
-              answer: judgedAnswer,
+              answer: consideredAnswer,
               finishCheck,
               briefedThread: this.#briefedThread(agentId, laneTaskId, deliveries),
               nextStep: !awaitsEarlierRequest && (instructionsChange === null || finishCheck === "no"),
               checkFirst: canCheckFinish && eventWaitOpen,
-              checkPlan: canCheckFinish && judgedAnswer !== undefined,
+              checkPlan: canCheckFinish && consideredAnswer !== undefined,
               origin: origin?.delivery.id,
               worked: toolSteps.length > 0,
               evidence: toolSteps.map((step) =>
