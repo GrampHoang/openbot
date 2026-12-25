@@ -2048,12 +2048,12 @@ export class ChannelService {
             this.#wakeAgain.add(channelId);
             continue;
           }
-          const kind = "taskId" in decision ? decision.message : undefined;
+          const kind = ("taskId" in decision && decision.message) || "correction";
           const accepted = continuedTask ? accepts(continuedTask, openTasks) : [];
           const existing = openTasks.find(
             (item) =>
               item.id === continuedTaskId &&
-              (person === null || (kind !== undefined && accepted.includes(kind))) &&
+              (person === null || accepted.includes(kind)) &&
               item.id !== task?.id &&
               !terminal(item) &&
               [item, ...descendants(openTasks, item.id)].every((entry) => usable(entry.ownerAgentId)),

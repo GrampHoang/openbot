@@ -327,7 +327,7 @@ try {
   settle(replySubtask.channelId);
 
   const routed = await withSubtasks("Routed follow-up", { assignmentCount: 6 });
-  routingAnswer = JSON.stringify({ taskId: routed.root.id, message: "correction" });
+  routingAnswer = JSON.stringify({ taskId: routed.root.id });
   const routedCalls = routingCalls;
   await send(routed.channelId, "Add a pricing table too.", null);
   const routedTasks = await until(() => {
@@ -402,10 +402,10 @@ try {
   }
   steeringAgentId = null;
 
-  for (const [name, kind, rootState, stopsSteering, owner] of [
-    ["noKind", undefined, "waiting", false, writer],
-    ["stoppedRoot", "stop", "failed", false, lead],
-    ["queueModeDuringRouting", "correction", "waiting", true, writer],
+  for (const [name, kind, rootState, steersAtFirst, steersAfterRouting, owner] of [
+    ["noKindInQueueMode", undefined, "waiting", false, false, writer],
+    ["stoppedRoot", "stop", "failed", true, true, lead],
+    ["queueModeDuringRouting", "correction", "waiting", true, false, writer],
   ] as const) {
     const refused = await withSubtasks(`Refused: ${name}`, { state: rootState });
     const [part] = refused.subtasks;
@@ -413,9 +413,9 @@ try {
     service.store.update(service.store.get(refused.channelId), { tasks: [{ ...part, state: "running" }] });
     const known = new Set(service.store.tasks(refused.channelId).map((task) => task.id));
     interrupted = [];
-    steeringAgentId = writer.id;
+    steeringAgentId = steersAtFirst ? writer.id : null;
     duringRouting = () => {
-      if (stopsSteering) steeringAgentId = null;
+      steeringAgentId = steersAfterRouting ? writer.id : null;
     };
     routingAnswer = JSON.stringify({ taskId: part.id, message: kind });
     await send(refused.channelId, "pausar a prospecção", null);

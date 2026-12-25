@@ -398,7 +398,7 @@ subtasks pause, and its owner gets the message as a follow-up. The task itself d
 routing the parent of each open task, says if the same person asked for it (`samePerson`), and lists the kinds of
 message that go to it (`accepts`: `stop`, `correction`). A paused or failed task accepts none. A task accepts only `stop`
 when a running owner of it or its subtasks keeps messages until its turn ends ("Queue" is on, or the provider
-cannot steer). Routing answers with the kind (`message`), and the host does not continue a task that does not accept
+cannot steer). Routing answers with the kind (`message`; none counts as `correction`), and the host does not continue a task that does not accept
 it: the message becomes a new task of the owner, or of the lead for a stopped task. An addition, a new request, a question
 about the work and an unclear message are routed by area. The prompt of a routine run or of a message from
 another agent does not have this rule, so it does not send them into the work of a person.
