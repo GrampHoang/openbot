@@ -168,6 +168,7 @@ import { newestFiles, readFilePaths } from "./refused-files";
 import { type FinishedReply, ReplyMask } from "./reply-mask";
 import {
   answeredRequestId,
+  carriesMedia,
   dropNoUpdateAnswers,
   type FollowsUpOwnAnswer,
   isEmptyRunAnswer,
@@ -5453,9 +5454,21 @@ export class TurnLifecycle {
       const resultSent = (delivery: QueueDelivery) =>
         !this.#conversation.isExecutionThread(snapshot.threadId) &&
         this.#sendsResult(agentId, turnId, delivery, deliveries, answerText);
-      const withdrawsFailure = answerText !== undefined && !saysNothingNew(answerText);
+      const withdrawsFailure =
+        (answerText !== undefined && !saysNothingNew(answerText)) ||
+        snapshot.messages.some(
+          (message) =>
+            message.turnId === turnId &&
+            message.author === "assistant" &&
+            message.status === "completed" &&
+            carriesMedia(message),
+        );
       const reportedFailure = confirmedFailure ?? (withdrawsFailure ? undefined : questionedFailure);
-      if (outcome === "completed" && confirmedFailure === undefined && reportedFailure !== undefined)
+      if (
+        questionedFailure !== undefined &&
+        confirmedFailure === undefined &&
+        (outcome !== "completed" || reportedFailure !== undefined)
+      )
         this.#hooks.routineRunFailed?.(turnId);
       const settles = outcome === "completed" && reportedFailure === undefined;
       if (routineRun && !settles) this.#hooks.forgetRoutineSource(threadId);
@@ -6161,7 +6174,7 @@ export class TurnLifecycle {
     this.#capacityNotices.delete(turnId);
     this.#retryNotices.delete(turnId);
     this.#reportedFailures.delete(turnId);
-    this.#questionedFailures.delete(turnId);
+    if (this.#questionedFailures.delete(turnId)) this.#hooks.routineRunFailed?.(turnId);
     this.#quietEmptyAnswers.delete(turnId);
     this.#clearQuietEnd(turnId);
     this.#markEnded(turnId);

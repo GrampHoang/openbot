@@ -294,9 +294,9 @@ A run's status comes from its queue delivery (`routineStatusForDelivery`), so a 
 `reason` when the task could not be done. Models also call it after they did the task, with a reason
 that their steps do not support (#39228). So the first call in a turn does not fail the run: its result
 has the status `not-failed-yet` and asks the agent to compare the reason with its step results. A second
-call in the same turn confirms the failure. When the agent gives an answer and does not call again, the
-run is a success. When it gives no answer or only a no-update marker, the run fails with the first
-reason, and a routine that the run paused is on again. After the first call, `routine_no_update` answers
+call in the same turn confirms the failure. When the agent gives an answer, a picture or a file and does not
+call again, the run is a success. When it gives no answer or only a no-update marker, the run fails with
+the first reason. A routine that the run paused is on again when the run fails or stops. After the first call, `routine_no_update` answers
 `shown`. A workflow step that OpenBot already refused because its reason says that nothing failed is not
 asked again. The question works in the same way for channel routines, flow handoffs and workflow steps.
 The confirmed reason is held in memory until the turn completes.

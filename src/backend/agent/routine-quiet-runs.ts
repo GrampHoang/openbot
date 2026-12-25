@@ -354,9 +354,12 @@ export function keptQuietAnswer(message: ConversationMessage): boolean {
   return isTextAnswer(message) && message.text.trim() !== "" && !isNoUpdateAnswer(message.text);
 }
 
+export function carriesMedia({ attachments, imageGeneration, videoGeneration }: ConversationMessage): boolean {
+  return Boolean(attachments?.length || imageGeneration || videoGeneration);
+}
+
 function hasNonTextContent(message: ConversationMessage): boolean {
-  const { itemType, attachments, imageGeneration, videoGeneration } = message;
-  return itemType === "question_prompt" || Boolean(attachments?.length || imageGeneration || videoGeneration);
+  return message.itemType === "question_prompt" || carriesMedia(message);
 }
 
 export function isTextAnswer(message: ConversationMessage): boolean {

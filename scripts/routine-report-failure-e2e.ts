@@ -233,7 +233,7 @@ const answer = (message) => {
         spent = true;
         turnCalls.length = 0;
       }
-      if (limit && limitName === "LIMIT-ONCE-IMAGE") {
+      if ((limit && limitName === "LIMIT-ONCE-IMAGE") || task.includes("DRAW-ITEM")) {
         const item = { type: "imageGeneration", id: "image-" + turnId, status: "completed", result: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" };
         write({ method: "item/completed", params: { threadId: params.threadId, turnId, item } });
       }
@@ -1483,6 +1483,12 @@ try {
     quietWithdrawn.run.status === "succeeded" && quietWithdrawn.shown()?.includes(greenAnswer) === true,
     { run: quietWithdrawn.run, shown: quietWithdrawn.shown() },
   );
+  const drawn = await askedRunOf("Asked, then picture", `Draw. DRAW-ITEM NO-FINAL ${calls(reportFailure(REASON))}`);
+  pass(
+    "A run whose only result is a picture ends done after one failure report (#39228)",
+    drawn.run.status === "succeeded" && drawn.run.error === null,
+    drawn.run,
+  );
   const unconfirmed = [
     await askedRunOf("Asked, then no answer", `Check. RUN-STEP NO-FINAL ${calls(reportFailure(REASON))}`),
     await askedRunOf("Asked, then no update", `Check. RUN-STEP NO-FINAL ${calls(reportFailure(REASON), noUpdate)}`),
@@ -2347,6 +2353,16 @@ try {
       failedAfterQuestion.active === true &&
       failedAfterQuestion.ran.run.status === "failed",
     { stoppedAfterQuestion, failedAfterQuestion },
+  );
+  const crashedAfterQuestion = await selfPausing(
+    "Paused, then asked, then crash",
+    (id) => [pauseRoutine(id), reportFailure(REASON)],
+    "PROVIDER-FAIL",
+  );
+  pass(
+    "A provider failure after one failure report turns a paused routine on again (#39228)",
+    crashedAfterQuestion.active === true && crashedAfterQuestion.ran.run.status === "failed",
+    crashedAfterQuestion,
   );
   const stopPrompt = fakeEntries().find(
     (entry) => entry.method === "turn/start" && entry.turnId === stopped.turnId,
