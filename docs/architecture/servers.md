@@ -605,6 +605,22 @@ new capability. Without `model`, Codex uses its own default model. Each client s
 the device (Settings → Voice → Live voice → Model). It leaves out `model` when the user chose
 Automatic or the host does not advertise the capability.
 
+`live-voice-unsent-words-v1` (protocol 10) adds an optional `unsentWords` to the answer of
+`POST /v1/live-voice/stop`: the words of the call that the agent did not get. The voice decides alone when to
+make a handoff, and it can promise work without one (#39102). The client puts the words in the message box of the
+chat or thread of the call, as unsent text, and shows a notice, as Gemini live voice does. The words also include
+lines that the voice answered, because the host cannot know if "I will log that" is an answer. They leave out a
+goodbye, the requests that the agent has, and the call lines that fit the prompt of an accepted request
+(`promptCallLines`). When a request reaches the host before
+its transcript, the host removes it from the later transcript only when the line starts with exactly
+these words. It keeps every other line complete, because a cut could change the meaning. A request that is not sent yet when the user ends the call is in the words, and does not go to
+the agent. At a stop, the host waits up to 2 seconds for the last transcript. It masks secrets as in a request.
+The host keeps the words of an ended call in memory for one hour, so a client that lost its connection asks again
+(`stopLiveCall` in `packages/contracts/src/live-voice-stop.ts`). Only the member who started the call gets them,
+and only with chat access to the agent. The client asks the server of the call, also when the user
+selected another server. At a change of server, the web client clears only the unsent texts of the server that
+the user leaves, so the words are there when the user comes back.
+
 `live-voice-languages-v1` (protocol 10) adds an optional `languages` to `POST /v1/live-voice/start`: at
 most 9 language codes, the most used language first. Without a hint, OpenAI guesses the language of
 short or noisy speech, and Thai could show in the chat as Portuguese (#16958). The desktop and the
@@ -1827,6 +1843,7 @@ host advertises a capability only when its `TeamApiAdmin` member exists.
 | `live-voice-model-v1` | Choose the OpenAI model of a Codex live voice conversation at its start. Protocol 10 and later | Each member who can chat with the agent |
 | `live-voice-threads-v1` | Start Codex or Gemini live voice in a thread of an agent. Protocol 10 only | Each member who can chat with the agent |
 | `live-voice-languages-v1` | Give the languages that the user speaks at the start of Codex live voice. Protocol 10 only | Each member who can chat with the agent |
+| `live-voice-unsent-words-v1` | Read the words of a Codex live voice conversation that the agent did not get, in the answer to its stop. Protocol 10 only | Each member who can chat with the agent |
 | `voice-agent-prepare-v1` | Load an idle Codex chat for a voice conversation. Protocol 10 and later | Each member who can chat with the agent |
 | `gemini-live-voice-v1` | Read if the host has a Gemini API key; start, ask and stop Gemini 4 Live voice with an agent; the `gemini-live-voice` event goes to the member who started it. Owner or admin set or remove the key. Protocol 10 only | none: each member who can chat with the agent; the key: owner or admin |
 | `machine-resources-v1` | Read the disk, memory and CPU use of the host machine; read and set the alert levels and the owner or admin who gets the `machine-alert` event | `storage`, `hostAdmin` |
@@ -1838,6 +1855,7 @@ host advertises a capability only when its `TeamApiAdmin` member exists.
 | `openbot-credits-events-v1` | The event `openbot-credits-changed`, with no data. The host sends it when a credits image or video job of an agent or a workflow ends, so the desktop and the web client read the Credits rail balance again. No route and no balance travel. Protocol 10 only | none: an event only |
 | `provider-environment-v1` | Read and set the environment variables that each process of the host's Claude, Codex and Gemini starts with. Protocol 9 only | `hostAdmin` |
 | `provider-account-models-v1` | Read the models that each account after the first of the host's providers serves and the provider's own sign-in does not, for the model picker of that account. Protocol 9 only | `hostAdmin` |
+| `provider-account-speeds-v1` | Read the speeds that each account after the first has for the models that the provider's own sign-in also serves, for the speed menu of an agent on that account. Protocol 10 only | `hostAdmin` |
 | `model-visibility-v1` | Read every model of one provider of the host, and set which of them the model picker shows. Every member reads which models the picker folds under Older models or labels New. Protocol 9 only | `hostAdmin` |
 | `model-visibility-kept-v1` | Every member reads the models that an admin turned off and that the model list keeps because an agent uses them. A client shows each one only in a model choice that holds it. Protocol 10 only | none: the model list reads it |
 | `model-steering-v1` | Every member reads which models of a provider that reports steering for each agent (a custom ACP agent) take a message into the running turn. A model that is not listed does not steer: the client shows "Send now" for it, and the host queues the message. Protocol 9 only | `hostAdmin` |

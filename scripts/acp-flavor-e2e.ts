@@ -541,6 +541,7 @@ interface NextStepNotes {
   history: string[];
   preview: string;
   hiddenNotes: number;
+  steps: string[];
 }
 
 interface RelayPlanContinuation {
@@ -595,6 +596,7 @@ interface Report {
   hermesHelperSessions: HermesHelperSessions[];
   relayPlanContinuation: RelayPlanContinuation | null;
   cursorPlanContinuation: RelayPlanContinuation | null;
+  cursorLateSteps: Record<string, string | null>;
   checkedRelay: RelayPlanContinuation | null;
   checkedOpenCode: RelayPlanContinuation | null;
   antigravityStepList: RelayPlanContinuation | null;
@@ -748,6 +750,11 @@ async function runRelayPlanContinuation(
         hiddenNotes: (await prompts())
           .slice(readerPrompts)
           .filter((prompt) => prompt.text?.includes("Your last message does not stay in the chat")).length,
+        steps: saved.flatMap((message) =>
+          (message.trace?.steps ?? []).flatMap((step) =>
+            step.kind === "tool" ? [step.endedAt === null ? "unfinished" : "finished"] : [],
+          ),
+        ),
       };
     };
     const readShortReplies = async (requests: readonly { text: string; ends: string }[]): Promise<ShortReplyChat> => {
@@ -837,6 +844,7 @@ async function runRelayPlanContinuation(
     if (provider === "acp")
       for (const kind of ["NOTES", "RESULT", "EMPTY", "FAIL", "STOP", "LATER"])
         nextSteps.push(await readNotesTurns(kind));
+    if (provider === "cursor") for (const kind of ["OPENREAD", "DONEREAD"]) nextSteps.push(await readNotesTurns(kind));
     const readMainChatLinkAnswers = async () => {
       const reader = await createAgent("Reader CHAT");
       const answers: (string | null)[] = [];
@@ -908,6 +916,7 @@ const report: Report = {
   noWorkNotices: [],
   relayPlanContinuation: null,
   cursorPlanContinuation: null,
+  cursorLateSteps: {},
   checkedRelay: null,
   checkedOpenCode: null,
   antigravityStepList: null,
@@ -1341,6 +1350,9 @@ try {
   let cursorCause: string | null = null;
   cursorClient.on("notification", (n) => {
     if (n.method === "error") cursorCause = getString(n.params, "causeCode");
+    const step = n.method === "item/completed" ? getRecord(n.params, "item") : null;
+    const stepId = getString(step, "type") === "toolCall" ? getString(step, "id") : null;
+    if (stepId) report.cursorLateSteps[stepId] = getString(step, "status");
   });
   for (const [name, text, lost] of CURSOR_CONNECTION_CASES) {
     cursorCause = null;
@@ -1351,6 +1363,16 @@ try {
     assert.equal(result.error, lost ? CURSOR_LOST : null, `Cursor ${name}: the turn error.`);
     assert.equal(result.reply.trim(), lost ? "" : text.slice("SAY:".length), `Cursor ${name}: the agent's reply.`);
   }
+
+  for (const kind of ["OPENREAD", "DONEREAD"]) {
+    const lateStepThread = await startThread(cursorClient, { cwd: workspace });
+    await runTurn(cursorClient, lateStepThread, { text: `READ ${kind}`, timeoutMs: 10_000 });
+  }
+  assert.deepEqual(
+    report.cursorLateSteps,
+    { "late-read-OPENREAD": "interrupted", "late-read-DONEREAD": "completed" },
+    "Cursor: a step that is still open when the turn completes ends as interrupted.",
+  );
 
   report.relayPlanContinuation = await runRelayPlanContinuation(root, "acp", RELAY_MODEL);
   report.checkedRelay = await runRelayPlanContinuation(root, "acp", RELAY_MODEL, true);
@@ -1409,6 +1431,20 @@ try {
     ],
     "OpenCode: a reply of only punctuation continues through the finish check, or shows the no-answer notice.",
   );
+
+  const lateReads = new Map(report.cursorPlanContinuation.nextSteps.map((found) => [found.kind, found]));
+  const reply = "The notes say hello.";
+  for (const [kind, shown, preview, step] of [
+    ["OPENREAD", [reply], reply, "unfinished"],
+    ["DONEREAD", [], "READ DONEREAD", "finished"],
+  ] as const) {
+    const found = lateReads.get(kind);
+    assert.deepEqual(found?.desktop, shown, `Cursor ${kind}: the messages of the desktop chat.`);
+    assert.deepEqual(found?.phone, shown, `Cursor ${kind}: the messages of the phone chat.`);
+    assert.deepEqual(found?.notes, shown.length > 0 ? [] : [reply], `Cursor ${kind}: the step notes.`);
+    assert.equal(found?.preview, preview, `Cursor ${kind}: the preview of the chat list.`);
+    assert.deepEqual(found?.steps, [step], `Cursor ${kind}: the saved step.`);
+  }
 
   const announced = (part: number) => `The user wants the notes. Now I will check part ${part} of the file.`;
   const results = [1, 2, 3, 4].map((part) => `Part ${part} costs 42 EUR. Now I will check the next part.`);
