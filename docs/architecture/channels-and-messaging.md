@@ -392,11 +392,16 @@ ask a question: the routing model used that outcome to answer the person as Coor
 model that still returns the old `question` outcome routes to the lead, so the coordinator posts only
 routing failures. A message that mentions a member that can take work is never idle: routing that
 returns idle gives it to the mentioned members, as a person who is named in a group chat answers.
-A message that names nobody and stops, pauses, corrects or adds to open work goes to that task (`taskId`), in any
+A message of a person that names nobody and stops, pauses or corrects open work goes to that task (`taskId`), in any
 language, also when a member that is not the lead works on it (#7704). The running turn of the task is interrupted, its open
 subtasks pause, and its owner gets the message as a follow-up. The task itself does not stay paused. The prompt gives
-routing the parent of each open task and says if the same person asked for it (`samePerson`). A new request, a
-question about the work and an unclear message are routed as other requests.
+routing the parent of each open task, says if the same person asked for it (`samePerson`), and lists the kinds of
+message that go to it (`accepts`: `stop`, `correction`). A paused or failed task accepts none. A task accepts only `stop`
+when a running owner of it or its subtasks keeps messages until its turn ends ("Queue" is on, or the provider
+cannot steer). Routing answers with the kind (`message`), and the host does not continue a task that does not accept
+it: the message becomes a new task of the owner, or of the lead for a stopped task. An addition, a new request, a question
+about the work and an unclear message are routed by area. The prompt of a routine run or of a message from
+another agent does not have this rule, so it does not send them into the work of a person.
 An existing task that routing selects keeps its instruction, and the new message is its follow-up.
 Each selected owner or existing task adds one channel message from the lead, so the selection is
 visible and the user can correct it. Deterministic selection adds no message, and a lead that selects

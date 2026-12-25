@@ -27,6 +27,7 @@ const OUT = resolve(import.meta.dirname, "../.openbot-build/channel-follow-up-bu
 const PERSON = { id: "member-e2e", name: "Owner" };
 const WAIT_MS = 5_000;
 const PARENT_CHANGED = "The parent request changed.";
+const OPEN_WORK_RULE = "Each entry of tasks lists in accepts";
 
 interface CaseReport {
   rootAssignmentCountBefore: number;
@@ -93,6 +94,7 @@ let routingCalls = 0;
 let routingPrompt = "";
 let interrupted: string[] = [];
 let limitedAgentId: string | null = null;
+let steeringAgentId: string | null = null;
 let deletedAgentId: string | null = null;
 
 const active = (assignment: ChannelAssignment) =>
@@ -125,6 +127,7 @@ try {
         interrupted.push(agentId);
       }),
     busy: () => false,
+    steersWhenBusy: (agentId) => agentId === steeringAgentId,
     usageLimited: (agentId) => agentId === limitedAgentId,
     channelTurnLimit: () => 10,
     changed: () => {},
@@ -353,9 +356,11 @@ try {
 
   const memberWork: NonNullable<Report["memberWork"]> = {};
   report.memberWork = memberWork;
-  for (const [name, text, joins] of [
-    ["pause", "pausar a prospecção", true],
-    ["newRequest", "Crie uma imagem para o Instagram", false],
+  for (const [name, text, kind, joins, steers] of [
+    ["pause", "pausar a prospecção", "stop", true, false],
+    ["correction", "na verdade, só os 5 primeiros leads", "correction", true, true],
+    ["correctionInQueueMode", "na verdade, só os 5 primeiros leads", "correction", false, false],
+    ["newRequest", "Crie uma imagem para o Instagram", null, false, true],
   ] as const) {
     const { channelId, root, leadTurn } = await startTask(`Member work: ${name}`);
     const work: ChannelTask = { ...root, ownerAgentId: writer.id, state: "running" };
@@ -364,7 +369,8 @@ try {
       assignments: [{ ...leadTurn, agentId: writer.id, state: "running", turnId: randomUUID() }],
     });
     interrupted = [];
-    routingAnswer = JSON.stringify(joins ? { taskId: root.id } : { agentIds: [reviewer.id] });
+    steeringAgentId = steers ? writer.id : null;
+    routingAnswer = JSON.stringify(kind ? { taskId: root.id, message: kind } : { agentIds: [reviewer.id] });
     await send(channelId, text, null);
     const request = service.store.messages(channelId).find((item) => item.message.text === text);
     const tasks = await until(() => {
@@ -380,12 +386,19 @@ try {
     assert.equal(after?.ownerAgentId, writer.id);
     assert.deepEqual(interrupted, joins ? [writer.id] : [], `The ${name} did not leave the member's work as expected.`);
     assert.equal(after?.sourceMessageIds.includes(request?.id ?? ""), joins);
-    assert.equal(
-      tasks.some((task) => task.ownerAgentId === reviewer.id),
-      !joins,
+    assert.deepEqual(
+      tasks.filter((task) => task.id !== root.id && task.ownerAgentId !== null).map((task) => task.ownerAgentId),
+      joins ? [] : [kind ? writer.id : reviewer.id],
+    );
+    assert.ok(routingPrompt.includes(OPEN_WORK_RULE), "Routing did not get the rule for open work.");
+    assert.deepEqual(
+      offeredTasks()[0]?.accepts,
+      steers ? ["stop", "correction"] : ["stop"],
+      "Routing got the wrong busy-message mode.",
     );
     settle(channelId);
   }
+  steeringAgentId = null;
 
   const routine = await withSubtasks("Routine request", { assignmentCount: 4 });
   routingAnswer = JSON.stringify({ taskId: routine.root.id });
@@ -410,6 +423,7 @@ try {
       ? tasks
       : undefined;
   }, "the lead to route the routine request to the open task");
+  assert.ok(!routingPrompt.includes(OPEN_WORK_RULE), "A routine request can interrupt the work of a person.");
   report.cases.routineRequest = outcome(routine.channelId, routine.root, [], routineTasks);
   assert.equal(report.cases.routineRequest.rootAssignmentCountAfter, 4, "A routine request reset the count.");
   settle(routine.channelId);
