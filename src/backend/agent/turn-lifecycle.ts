@@ -4913,6 +4913,7 @@ export class TurnLifecycle {
       this.#reportedFailures.delete(turnId);
       const questionedFailure = this.#questionedFailures.get(turnId);
       this.#questionedFailures.delete(turnId);
+      if (questionedFailure !== undefined && status !== "completed") this.#hooks.routineRunFailed?.(turnId);
       if (running) {
         this.#keepTurnTiming(turnId, running);
         logger.info("A turn finished.", {

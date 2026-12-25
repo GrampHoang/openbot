@@ -231,7 +231,7 @@ const answer = (message) => {
         limitsHit.add(limitName);
         if (limitName === "LIMIT-ONCE-HANDOFF") refusedThread = params.threadId;
         spent = true;
-        turnCalls.length = 0;
+        if (limitName !== "LIMIT-ONCE-REPORT") turnCalls.length = 0;
       }
       if ((limit && limitName === "LIMIT-ONCE-IMAGE") || task.includes("DRAW-ITEM")) {
         const item = { type: "imageGeneration", id: "image-" + turnId, status: "completed", result: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" };
@@ -2774,6 +2774,27 @@ try {
     "A run that showed an image before a usage limit and then ends with routine_no_update is not marked as nothing new",
     imagePastLimit.continued && imagePastLimit.run.status === "succeeded" && imagePastLimit.run.quiet === undefined,
     imagePastLimit,
+  );
+  const pausedAtLimit = createRoutine(checker.id, "Paused, then asked, then the limit", "Check the folders.");
+  agents.updateRoutine({
+    agentId: checker.id,
+    routineId: pausedAtLimit.id,
+    instruction: `Check. LIMIT-ONCE-REPORT ${calls(pauseRoutine(pausedAtLimit.id), reportFailure(REASON))}`,
+    active: true,
+  });
+  const limitedRun = await runCauseEffect(
+    agents.runRoutineFromAutomation({ agentId: checker.id, routineId: pausedAtLimit.id, payload: "" }),
+  );
+  await waitFor("the usage limit after a failure report", () =>
+    agents.getRuntimeSnapshot().usageLimits?.some((limit) => limit.agentId === checker.id),
+  );
+  const activeAtLimit = agents.listRoutines(checker.id).find((entry) => entry.id === pausedAtLimit.id)?.active;
+  await runCauseEffect(agents.resetProviderUsage("codex", DEFAULT_PROVIDER_ACCOUNT_ID));
+  await settledRun("Paused, then asked, then the limit", limitedRun, 40_000);
+  pass(
+    "A usage limit after one failure report turns a paused routine on again (#39228)",
+    activeAtLimit === true,
+    activeAtLimit,
   );
   const limitSender = await createAgent("Limitsender");
   const limitReceiver = await createAgent("Limitreceiver");
