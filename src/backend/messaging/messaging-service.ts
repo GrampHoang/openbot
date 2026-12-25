@@ -2170,11 +2170,13 @@ export class MessagingService {
       const result = yield* Effect.result(
         live.adapter.upload(target, files).pipe(Effect.provideService(WhatsAppPostNeedsConfirmation, false)),
       );
-      if (Result.isFailure(result))
+      if (Result.isFailure(result)) {
+        this.#warn(result.failure.cause, "A messaging post was not sent.");
         return {
           error: `${refusal(result.failure)} A file can be in the place already. Do not post it again only because of this error.`,
           failure: postFailure(result.failure),
         };
+      }
       const uploaded = result.success;
       logUploadSkips(uploaded.skipReasons);
       const reasons = skippedReasons(uploaded.skipReasons);
@@ -2201,6 +2203,7 @@ export class MessagingService {
       const captioned = yield* Effect.result(live.adapter.postFileWithText(target, text, single));
       if (Result.isFailure(captioned)) {
         const unconfirmed = captioned.failure.cause;
+        this.#warn(unconfirmed, "A messaging post was not sent.");
         if (!(unconfirmed instanceof WhatsAppPostUnconfirmed))
           return { error: refusal(captioned.failure), failure: postFailure(captioned.failure) };
         live.adapter.rememberPost?.(target, unconfirmed.messageId, `${text}\nFiles: ${single.name}`);
