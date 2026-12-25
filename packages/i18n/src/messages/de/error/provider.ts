@@ -793,6 +793,10 @@ export const messages = {
   "error.provider.customAgentNotSaved":
     "Dieser benutzerdefinierte Agent ist nicht gespeichert. Aktualisiere die Liste und versuche es erneut.",
   "error.provider.customAgentWorkspaceOnly": "{reason}. „Nur Arbeitsbereich“ blockiert das. Versuche „Voller Zugriff“.",
+  "error.provider.qoderSessionFolder":
+    "„Nur Arbeitsbereich“ verhindert, dass Qoder diesen Chat speichert. Wähle in Agenteneinstellungen > Ordner > Ordner hinzufügen… nur „~/{home}/projects/{folder}“ oder gib den Pfad ein. Nutze „Voller Zugriff“ nur, wenn du Qoder vertraust.",
+  "error.provider.qoderSessionBlocked":
+    "„Nur Arbeitsbereich“ verhindert, dass Qoder diesen Chat speichert. Wähle in Agenteneinstellungen > Ordner > Ordner hinzufügen… nur den Ordner dieses Projekts in „~/{home}/projects“ oder gib den Pfad ein. Nutze „Voller Zugriff“ nur, wenn du Qoder vertraust.",
   "error.provider.customAgentModelsNotListed": "{agent} hat seine Modelle nicht aufgelistet. {reason}",
   "error.provider.customAgentTooMany": "Du kannst höchstens {count} benutzerdefinierte Agenten speichern.",
   "error.provider.customAgentEnvValueMissing": "Gib einen Wert für {name} ein.",

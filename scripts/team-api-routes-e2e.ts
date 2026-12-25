@@ -32,6 +32,7 @@ import {
   AGENT_PROVIDERS,
   AGENT_RUNTIME_SNAPSHOT_BYTES_LIMIT,
   type AgentEvent,
+  type AccountModelSpeed,
   type AgentModelOption,
   type AgentPromptResolution,
   type AgentProviderId,
@@ -650,6 +651,7 @@ import {
   LIVE_VOICE_LANGUAGES_CAPABILITY,
   LIVE_VOICE_MODEL_CAPABILITY,
   LIVE_VOICE_THREADS_CAPABILITY,
+  LIVE_VOICE_UNSENT_WORDS_CAPABILITY,
   LIVE_VOICE_ROUTES,
   type LiveVoiceEvent,
   liveVoiceEvent,
@@ -774,6 +776,11 @@ import {
   PROVIDER_ACCOUNT_MODELS_CAPABILITY,
   PROVIDER_ACCOUNT_MODELS_ROUTES,
 } from "@openbot/contracts/team-protocol/provider-account-models-v1";
+import {
+  decodeHostProviderAccountSpeeds,
+  PROVIDER_ACCOUNT_SPEEDS_CAPABILITY,
+  PROVIDER_ACCOUNT_SPEEDS_ROUTES,
+} from "@openbot/contracts/team-protocol/provider-account-speeds-v1";
 import {
   decodeProviderAccountPoolStrategies,
   PROVIDER_ACCOUNT_POOL_STRATEGY_CAPABILITY,
@@ -1881,6 +1888,11 @@ const ARGON_MODEL: AgentModelOption = {
   supportedReasoningEfforts: ["low", "high"],
   listing: "new",
 };
+const SHARED_MODEL_SPEED: AccountModelSpeed = {
+  id: "gemini-shared",
+  fastServiceTier: "priority",
+  ultrafastServiceTier: "ultrafast",
+};
 const CODE_ACCOUNT = "ac0de000000000001";
 const REFUSED_ACCOUNT_KEY = "key_e2e_refused";
 const ACCOUNT_KEY = "key_e2e_accepted";
@@ -1927,7 +1939,7 @@ function accountModelsStatus(): AgentStatus {
         message: null,
         accounts: [
           { ...account("default"), usesApiKey: true },
-          account(ULTRA_ACCOUNT, [ARGON_MODEL]),
+          { ...account(ULTRA_ACCOUNT, [ARGON_MODEL]), modelSpeeds: [SHARED_MODEL_SPEED] },
           account(FREE_ACCOUNT, []),
         ],
         ...(antigravityPool ? { accountPool: antigravityPool } : {}),
@@ -4146,6 +4158,9 @@ const liveVoice: TeamApiLiveVoice = {
     Effect.sync(() => {
       record("stopLiveVoice", sessionId, memberId);
       liveVoiceStopped?.();
+      return sessionId === "voice-unsent"
+        ? { agentId: "agent-ada", unsentWords: "The pricing page still shows the old prices." }
+        : { agentId: null, unsentWords: "" };
     }),
   subscribe: (listener) => {
     liveVoiceListeners.add(listener);
@@ -8615,6 +8630,43 @@ try {
         ],
       ),
       merged,
+    );
+  }
+
+  {
+    const route = PROVIDER_ACCOUNT_SPEEDS_ROUTES.list;
+    const v10 = { capabilities: [PROVIDER_ACCOUNT_SPEEDS_CAPABILITY], protocol: TEAM_PROTOCOL_V10 };
+    const older = await call("GET", TEAM_API_ROUTES.compatibility, { protocol: TEAM_PROTOCOL_V9 });
+    const without = await call("POST", route, { token: adaToken, json: {}, protocol: TEAM_PROTOCOL_V10 });
+    check(
+      "a peer without provider-account-speeds-v1 is not offered the account speeds and cannot read them",
+      older.status === 200 &&
+        !list(field(older.body, "capabilities")).includes(PROVIDER_ACCOUNT_SPEEDS_CAPABILITY) &&
+        errorIs(without, 400, sourceText("error.team.providersUnsupported")),
+      [summary(older), summary(without)],
+    );
+    const member = await call("POST", route, { token: bobToken, json: {}, ...v10 });
+    check(
+      "a member cannot read the account speeds",
+      errorIs(member, 403, sourceText("error.team.adminRequired")),
+      summary(member),
+    );
+    const admin = await call("POST", route, { token: adaToken, json: {}, ...v10 });
+    const released = await call("POST", PROVIDER_ACCOUNTS_ROUTES.list, {
+      token: adaToken,
+      json: {},
+      capabilities: [PROVIDER_ACCOUNTS_CAPABILITY],
+      protocol: TEAM_PROTOCOL_V9,
+    });
+    check(
+      "an admin reads the speeds of a shared model for each account, and the released account list has none",
+      admin.status === 200 &&
+        released.status === 200 &&
+        !JSON.stringify(released.body).includes("modelSpeeds") &&
+        isDeepStrictEqual(decodeHostProviderAccountSpeeds(admin.body), [
+          { provider: "antigravity", accounts: [{ accountId: ULTRA_ACCOUNT, models: [SHARED_MODEL_SPEED] }] },
+        ]),
+      [summary(admin), summary(released)],
     );
   }
 
@@ -26048,6 +26100,35 @@ try {
           false,
         ]),
       [wrongLanguages.map(summary), callsOf("startLiveVoice").at(-1)],
+    );
+    const stopUnsent = (protocol: number, capabilities: string[]) =>
+      call("POST", LIVE_VOICE_ROUTES.stop, {
+        token: bobToken,
+        protocol,
+        capabilities,
+        json: { sessionId: "voice-unsent" },
+      });
+    const takesWords = [LIVE_VOICE_CAPABILITY, LIVE_VOICE_UNSENT_WORDS_CAPABILITY];
+    const callsBeforeUnsent = calls.length;
+    const accessBeforeUnsent = accessLevels;
+    const unsent = await stopUnsent(TEAM_PROTOCOL_V10, takesWords);
+    const unsentOldClient = [
+      await stopUnsent(TEAM_PROTOCOL_V9, [LIVE_VOICE_CAPABILITY]),
+      await stopUnsent(TEAM_PROTOCOL_V10, [LIVE_VOICE_CAPABILITY]),
+    ];
+    accessLevels = { ...accessBeforeUnsent, everyone: { "agent-ada": "view" }, roles: [] };
+    const unsentNoAccess = await stopUnsent(TEAM_PROTOCOL_V10, takesWords);
+    accessLevels = accessBeforeUnsent;
+    calls.splice(callsBeforeUnsent);
+    check(
+      "the answer to a stop has the words that the agent did not get only for a client that takes them, and not after the member lost chat access (#39102)",
+      list(field(current.body, "capabilities")).includes(LIVE_VOICE_UNSENT_WORDS_CAPABILITY) &&
+        !list(field(compatibility.body, "capabilities")).includes(LIVE_VOICE_UNSENT_WORDS_CAPABILITY) &&
+        isDeepStrictEqual(unsent.body, { unsentWords: "The pricing page still shows the old prices." }) &&
+        [...unsentOldClient, unsentNoAccess].every(
+          ({ status, body }) => status === 200 && isDeepStrictEqual(body, {}),
+        ),
+      [unsent, ...unsentOldClient, unsentNoAccess].map(summary),
     );
     const codexFailed = await call("POST", LIVE_VOICE_ROUTES.start, {
       token: bobToken,

@@ -66,7 +66,7 @@ function noLiveSegments(): LiveSegments {
   return { samples: 0, text: "", heardText: "", shownText: "" };
 }
 
-function usesUnsavedDefaultModel(settings: VoiceSettingsState, server: VoiceServerSettings | null): boolean {
+export function usesUnsavedDefaultModel(settings: VoiceSettingsState, server: VoiceServerSettings | null): boolean {
   return server?.routes.dictation !== true && !settings.saved && settings.modelId === DEFAULT_VOICE_MODEL_ID;
 }
 
