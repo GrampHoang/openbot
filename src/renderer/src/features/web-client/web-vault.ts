@@ -13,9 +13,8 @@ import { VAULT_V5_ROUTES, VAULT_V5_WIRE_ITEM_LIMIT } from "@openbot/contracts/te
 import { runTeamEffect } from "@openbot/team-client";
 import { type HostVaultVersion, importHostVaultCsv } from "@openbot/team-client/team-admin-requests";
 import type { TeamApiRequest } from "@openbot/team-client/team-api-requests";
-import { parseLoginCsv } from "@openbot/team-client/vault-csv";
-import { importVaultCsvParts, VAULT_CSV_FILE_LIMIT, vaultCsvParts } from "@openbot/team-client/vault-csv-parts";
-import { vaultImportFits } from "@openbot/team-client/vault-import-fit";
+import { VAULT_CSV_FILE_LIMIT, vaultCsvParts } from "@openbot/team-client/vault-csv-parts";
+import { importVaultCsvParts } from "@openbot/team-client/vault-import-fit";
 import { currentText } from "@openbot/ui/text";
 import { Effect } from "effect";
 import { remoteVaultCalls, type VaultCalls } from "../vault/vault-port";
@@ -53,27 +52,29 @@ export function webVaultCalls(
     if (!file) return null;
     const text = currentText();
     if (file.size > VAULT_CSV_FILE_LIMIT) throw new Error(text.t("error.vault.csvTooLarge"));
-    const csv = await file.text();
-    const split = vaultCsvParts(csv, VAULT_IMPORT_CSV_LIMIT);
+    const split = vaultCsvParts(await file.text(), VAULT_IMPORT_CSV_LIMIT);
     if (split.kind === "invalid") throw new Error(text.t("error.vault.csvInvalid"));
     if (split.kind === "rowTooLarge")
       throw new Error(text.t("error.vault.csvRowTooLarge", { size: String(VAULT_IMPORT_CSV_LIMIT / 1024) }));
-    if (split.parts.length > 1) {
-      const { items } = await send("POST", routes.list, state, {});
-      if (!vaultImportFits(items, parseLoginCsv(csv).logins))
-        throw new Error(text.t("error.vault.csvListTooLarge", { limit: String(VAULT_V5_WIRE_ITEM_LIMIT) }));
-    }
-    const { imported, skipped } = await importVaultCsvParts(
-      split.parts,
-      (part) => runTeamEffect(importHostVaultCsv(send, part).pipe(Effect.mapError((error) => error.cause))),
-      (count, cause) =>
+    const { imported, skipped } = await importVaultCsvParts(split.parts, {
+      list: async () => (await send("POST", routes.list, state, {})).items,
+      importPart: (part) => runTeamEffect(importHostVaultCsv(send, part).pipe(Effect.mapError((error) => error.cause))),
+      listTooLarge: (count) => {
+        const limit = String(VAULT_V5_WIRE_ITEM_LIMIT);
+        return new Error(
+          count > 0
+            ? text.t("error.vault.csvListFull", { count, limit })
+            : text.t("error.vault.csvListTooLarge", { limit }),
+        );
+      },
+      stoppedAfter: (count, cause) =>
         new Error(
           text.t("error.vault.csvPartlyImported", {
             count,
             reason: text.errorMessage(cause, text.t("error.team.requestFailed")),
           }),
         ),
-    );
+    });
     return { imported, skipped, state: await send("POST", routes.list, state, {}) };
   };
   return remoteVaultCalls(

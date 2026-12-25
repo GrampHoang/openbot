@@ -29,8 +29,8 @@ import type { AppTranslate } from "@openbot/i18n";
 import { sourceText } from "@openbot/i18n/source";
 import { registerSecretValue, registerSecretValues } from "@openbot/logging";
 import { parseLoginCsv } from "@openbot/team-client/vault-csv";
-import { importVaultCsvParts, VAULT_CSV_FILE_LIMIT, vaultCsvParts } from "@openbot/team-client/vault-csv-parts";
-import { vaultImportFits } from "@openbot/team-client/vault-import-fit";
+import { VAULT_CSV_FILE_LIMIT, vaultCsvParts } from "@openbot/team-client/vault-csv-parts";
+import { importVaultCsvParts } from "@openbot/team-client/vault-import-fit";
 import { userErrorMessage } from "@openbot/user-errors";
 import type { Effect } from "effect";
 import { type BrowserWindow, clipboard, dialog, type OpenDialogOptions } from "electron";
@@ -136,14 +136,9 @@ export function vaultIpcHandlers({
     if (split.kind === "invalid") throw new Error(sourceText("error.vault.csvInvalid"));
     if (split.kind === "rowTooLarge")
       throw new Error(sourceText("error.vault.csvRowTooLarge", { size: String(VAULT_IMPORT_CSV_LIMIT / 1024) }));
-    if (split.parts.length > 1) {
-      const { items } = await post(serverId, "list", hostState(serverId));
-      if (!vaultImportFits(items, logins))
-        throw new Error(sourceText("error.vault.csvListTooLarge", { limit: String(VAULT_V5_WIRE_ITEM_LIMIT) }));
-    }
-    const { imported, skipped } = await importVaultCsvParts(
-      split.parts,
-      (part) =>
+    const { imported, skipped } = await importVaultCsvParts(split.parts, {
+      list: async () => (await post(serverId, "list", hostState(serverId))).items,
+      importPart: (part) =>
         runCauseEffect(
           remoteServers.request(serverId, VAULT_IMPORT_ROUTES.import, decodeHostVaultImport, {
             method: "POST",
@@ -151,14 +146,22 @@ export function vaultIpcHandlers({
             timeoutMs: VAULT_IMPORT_PART_TIMEOUT_MS,
           }),
         ),
-      (count, cause) =>
+      listTooLarge: (count) => {
+        const limit = String(VAULT_V5_WIRE_ITEM_LIMIT);
+        return new Error(
+          count > 0
+            ? sourceText("error.vault.csvListFull", { count, limit })
+            : sourceText("error.vault.csvListTooLarge", { limit }),
+        );
+      },
+      stoppedAfter: (count, cause) =>
         new Error(
           sourceText("error.vault.csvPartlyImported", {
             count,
             reason: userErrorMessage(cause, sourceText("error.team.requestFailed")),
           }),
         ),
-    );
+    });
     return { imported, skipped, state: await post(serverId, "list", hostState(serverId)) };
   };
 

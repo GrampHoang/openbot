@@ -1048,9 +1048,8 @@ import { planLimitRows } from "@openbot/team-client/plan-limits";
 import { buildRoutineCalendar } from "@openbot/team-client/routine-calendar";
 import { RoutineInputError } from "@openbot/team-client/routine-schedule";
 import { updateCustomProvider } from "@openbot/team-client/team-admin-requests";
-import { parseLoginCsv } from "@openbot/team-client/vault-csv";
-import { importVaultCsvParts, vaultCsvParts } from "@openbot/team-client/vault-csv-parts";
-import { vaultImportFits } from "@openbot/team-client/vault-import-fit";
+import { vaultCsvParts } from "@openbot/team-client/vault-csv-parts";
+import { importVaultCsvParts } from "@openbot/team-client/vault-import-fit";
 import { Deferred, Effect } from "effect";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { AgentSettingsRefused } from "../src/backend/agent/agent-settings-refused";
@@ -24024,42 +24023,46 @@ try {
     const split = vaultCsvParts(largeCsv, VAULT_IMPORT_CSV_LIMIT);
     const parts = split.kind === "parts" ? split.parts : [];
     const loginsBefore = vault.state().items.filter((item) => item.kind === "login").length;
-    const answers: Reply[] = [];
-    const counts = (body: Json) => ({
-      imported: Number(field(body, "imported")),
-      skipped: Number(field(body, "skipped")),
-    });
-    const sent = await importVaultCsvParts(
-      parts,
-      async (part) => {
-        const answer = await importCall(adaToken, { csv: part });
-        answers.push(answer);
-        if (answer.status !== 200) throw new Error(answer.text);
-        return counts(answer.body);
-      },
-      (_count, cause) => cause,
-    );
-    const againAnswers: Reply[] = [];
-    const again = await importVaultCsvParts(
-      parts,
-      async (part) => {
-        const answer = await importCall(adaToken, { csv: part });
-        againAnswers.push(answer);
-        if (answer.status !== 200) throw new Error(answer.text);
-        return counts(answer.body);
-      },
-      (_count, cause) => cause,
-    );
+    const listed = async () => {
+      const reply = await call("POST", VAULT_V5_ROUTES.list, {
+        token: adaToken,
+        json: {},
+        capabilities: [VAULT_V5_CAPABILITY],
+      });
+      return { reply, items: decodeHostVaultState(reply.body, true, true).items };
+    };
+    const importFile = async (file: string) => {
+      const fileParts = vaultCsvParts(file, VAULT_IMPORT_CSV_LIMIT);
+      const statuses: number[] = [];
+      let stopped = "";
+      const total = await importVaultCsvParts(fileParts.kind === "parts" ? fileParts.parts : [], {
+        list: async () => (await listed()).items,
+        importPart: async (part) => {
+          const answer = await importCall(adaToken, { csv: part });
+          statuses.push(answer.status);
+          return { imported: Number(field(answer.body, "imported")), skipped: Number(field(answer.body, "skipped")) };
+        },
+        listTooLarge: (count) => new Error(`full after ${count}`),
+        stoppedAfter: (count) => new Error(`failed after ${count}`),
+      }).catch((error: Error) => {
+        stopped = error.message;
+        return null;
+      });
+      return { total, stopped, sent: statuses.length, accepted: statuses.every((status) => status === 200) };
+    };
+    const first = await importFile(largeCsv);
+    const again = await importFile(largeCsv);
     check(
       "a Proton Pass export larger than the field limit imports in parts: each part fits, every login arrives once, and a second import skips them all",
       largeCsv.length > VAULT_IMPORT_CSV_LIMIT &&
         parts.length > 1 &&
         parts.every((part) => part.length <= VAULT_IMPORT_CSV_LIMIT && part.startsWith("type,name,url,")) &&
-        [...answers, ...againAnswers].every((answer) => answer.status === 200) &&
-        isDeepStrictEqual(sent, { imported: largeRows, skipped: 0 }) &&
-        isDeepStrictEqual(again, { imported: 0, skipped: largeRows }) &&
+        first.accepted &&
+        again.accepted &&
+        isDeepStrictEqual(first.total, { imported: largeRows, skipped: 0 }) &&
+        isDeepStrictEqual(again.total, { imported: 0, skipped: largeRows }) &&
         vault.state().items.filter((item) => item.kind === "login").length === loginsBefore + largeRows,
-      { parts: parts.map((part) => part.length), sent, again },
+      { parts: parts.map((part) => part.length), first, again },
     );
     const blankLead = vaultCsvParts(`\r\n , \r\n${largeCsv}`, VAULT_IMPORT_CSV_LIMIT);
     check(
@@ -24069,51 +24072,39 @@ try {
         blankLead.parts.every((part) => part.startsWith("type,name,url,") && part.length <= VAULT_IMPORT_CSV_LIMIT),
       blankLead.kind === "parts" ? blankLead.parts.map((part) => part.slice(0, 20)) : blankLead.kind,
     );
-    const listed = async () => {
-      const reply = await call("POST", VAULT_V5_ROUTES.list, {
-        token: adaToken,
-        json: {},
-        capabilities: [VAULT_V5_CAPABILITY],
-      });
-      return { reply, items: decodeHostVaultState(reply.body, true, true).items };
-    };
-    const exported = (tag: string, count: number, noteLength: number) =>
+    const exported = (tag: string, count: number, noteLength: number, password = csvPassword) =>
       [
         "url,username,password,notes",
         ...Array.from(
           { length: count },
-          (_, row) =>
-            `https://${tag}-${row}.example.com/login,user${row},${csvPassword}-${row},${"n".repeat(noteLength)}`,
+          (_, row) => `https://${tag}-${row}.example.com/login,user${row},${password}-${row},${"n".repeat(noteLength)}`,
         ),
       ].join("\n");
-    const saved = await listed();
-    const nearLimitCsv = exported("near", 1_900, 250);
-    const fits = (items: typeof saved.items, csv: string) => vaultImportFits(items, parseLoginCsv(csv).logins);
+    const saved = vault.state().items.length;
+    const refused = [await importFile(exported("many", 4_000, 20)), await importFile(exported("notes", 1_000, 2_000))];
     check(
-      "an import that the Vault list cannot show is refused before any part is sent: more than 5,000 items, or notes that make the list too large to send; the same file again always fits",
-      !fits(saved.items, exported("many", 2_500, 0)) &&
-        !fits(saved.items, exported("notes", 1_000, 2_000)) &&
-        !fits([], exported("long", 4_000, 400)) &&
-        fits(saved.items, largeCsv) &&
-        fits(saved.items, nearLimitCsv),
-      saved.items.length,
+      "a file that the Vault list cannot show is refused before any part is sent: more than 5,000 items, or notes that make the list too large to send",
+      refused.every(({ stopped, sent }) => stopped === "full after 0" && sent === 0) &&
+        vault.state().items.length === saved,
+      refused,
     );
-    const nearSplit = vaultCsvParts(nearLimitCsv, VAULT_IMPORT_CSV_LIMIT);
-    const nearSent = await importVaultCsvParts(
-      nearSplit.kind === "parts" ? nearSplit.parts : [],
-      async (part) => counts((await importCall(adaToken, { csv: part })).body),
-      (_count, cause) => cause,
-    );
+    const nearCsv = exported("near", 1_900, 250);
+    const near = await importFile(nearCsv);
+    const nearAgain = await importFile(nearCsv);
+    const room = 5_000 - vault.state().items.length;
+    const changed = await importFile(exported("near", 1_900, 250, `${csvPassword}-new`));
     const full = await listed();
     check(
-      "after the largest import that fits, the list still shows every item, fits one WebRTC frame, and the same file can be imported again",
-      isDeepStrictEqual(nearSent, { imported: 1_900, skipped: 0 }) &&
+      "near the limit the same file can be imported again, and changed passwords stop the import before the list passes its limit: the list still shows every item in one WebRTC frame",
+      isDeepStrictEqual(near.total, { imported: 1_900, skipped: 0 }) &&
+        isDeepStrictEqual(nearAgain.total, { imported: 0, skipped: 1_900 }) &&
+        room < 100 &&
+        /^full after \d+$/u.test(changed.stopped) &&
         full.reply.status === 200 &&
-        full.items.length === saved.items.length + 1_900 &&
+        full.items.length <= 5_000 &&
         full.items.length === vault.state().items.length &&
-        Buffer.byteLength(full.reply.text) < TEAM_PROTOCOL_V2_MAX_JSON_FRAME_BYTES &&
-        fits(full.items, nearLimitCsv),
-      { sent: nearSent, items: full.items.length, bytes: Buffer.byteLength(full.reply.text) },
+        Buffer.byteLength(full.reply.text) < TEAM_PROTOCOL_V2_MAX_JSON_FRAME_BYTES,
+      { near, nearAgain, room, changed, items: full.items.length, bytes: Buffer.byteLength(full.reply.text) },
     );
     const oneHugeRow = `url,username,password,notes\nhttps://big.example.com,ada,${csvPassword},"${"x".repeat(VAULT_IMPORT_CSV_LIMIT)}"\n`;
     check(

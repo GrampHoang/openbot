@@ -62,22 +62,3 @@ export function vaultCsvParts(csv: string, limit: number): VaultCsvParts {
   if (previous > partStart) parts.push(header + csv.slice(partStart, previous));
   return parts.length ? { kind: "parts", parts } : { kind: "rowTooLarge" };
 }
-
-export async function importVaultCsvParts(
-  parts: readonly string[],
-  importPart: (csv: string) => Promise<VaultCsvImportCount>,
-  stoppedAfter: (imported: number, cause: unknown) => unknown,
-): Promise<VaultCsvImportCount> {
-  let imported = 0;
-  let skipped = 0;
-  for (const part of parts) {
-    try {
-      const result = await importPart(part);
-      imported += result.imported;
-      skipped += result.skipped;
-    } catch (cause) {
-      throw imported > 0 ? stoppedAfter(imported, cause) : cause;
-    }
-  }
-  return { imported, skipped };
-}
